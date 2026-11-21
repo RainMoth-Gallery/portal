@@ -1,0 +1,420 @@
+/** @jsxImportSource hono/jsx */
+import { Hono } from 'hono';
+import type { AppEnv } from '../env';
+import { render, form, msg, withMsg } from '../lib/page';
+import { PhoneShell, Flash, Tip, Pill } from '../views/ui';
+import { requireSignIn, can } from '../lib/auth';
+import { buildRoster, canSignUp, canDrop, materialiseRegulars, shiftsForDate } from '../lib/roster';
+import { addDays, today, prettyDate, prettyTime, monthName, prettyStamp, weekday } from '../lib/time';
+import { audit } from '../lib/audit';
+import { sendTemplate, recipientsFor } from '../lib/email';
+import { tipHidden } from './auth';
+import { mustReadCount, MessageList, postMessage, editMessage, deleteMessage, markDone, guidesFor, ackGuide, guideBody } from './shared';
+
+export const phone = new Hono<AppEnv>();
+phone.use('*', requireSignIn);
+
+phone.get('/', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const now = today(s.gallery.timezone);
+  await materialiseRegulars(db, s);
+  const next = await db.prepare(`SELECT date, slot FROM shift_signups WHERE person_id = ? AND date >= ? ORDER BY date, slot LIMIT 1`).bind(p.id, now).first<{ date: string; slot: string }>();
+  const nextDef = next ? shiftsForDate(s, next.date).find((d) => d.id === next.slot) : null;
+  const roster = await buildRoster(db, s, now, addDays(now, 35));
+  const openCount = roster.flatMap((d) => d.slots).filter((x) => x.open > 0).length;
+  const unreadMsgs = (await db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE deleted_at IS NULL AND done_at IS NULL AND author_id != ? AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.person_id = ?)`).bind(p.id, p.id).first<{ n: number }>())?.n ?? 0;
+  const mustRead = await mustReadCount(db, p.id);
+  return render(c, 'Home', (
+    <PhoneShell label="Volunteers" footer={<>Need help? Call the roster coordinator {s.gallery.coordinator_phone || ''}</>}>
+      <div class="row" style="justify-content:space-between">
+        <div><h1>Hi {p.name.split(' ')[0]}</h1><p class="muted">What would you like to do?</p></div>
+        <form method="post" action="/sign-out"><button class="btn btn-sm">Sign out</button></form>
+      </div>
+      <Flash msg={msg(c)} />
+      {next && nextDef ? (
+        <div class="panel"><div class="eyebrow" style="color:var(--olive)">Your next shift</div><b style="font-size:20px">{prettyDate(next.date, true)}</b><p>{prettyTime(nextDef.start)} – {prettyTime(nextDef.end)}</p></div>
+      ) : null}
+      <a class="tile tile-red" href="/my-shifts"><span><b>My shifts</b><small>See, swap or drop your upcoming shifts</small></span></a>
+      <a class="tile tile-mustard" href="/roster"><span><b>Pick up a shift</b><small>{openCount} shift{openCount === 1 ? '' : 's'} still need someone</small></span></a>
+      <Tip id="phone-pickup" title="Pick up a shift from home" text="Yellow shifts still need someone. Tap one to put your name down — no need to come in." hidden={tipHidden(c, 'phone-pickup')} back="/" />
+      <a class="tile tile-outline-red" href="/messages"><span class="grow"><b>Messages</b><small>Shift notes and the committee</small></span>{unreadMsgs ? <span class="badge" aria-label={`${unreadMsgs} new`}>{unreadMsgs}</span> : null}</a>
+      <div class="grid2">
+        <a class="btn" href="/guides">How do I…? {mustRead ? <span class="badge" aria-label={`${mustRead} must-read`}>{mustRead}</span> : null}</a>
+        <a class="btn" href="/roster?all=1">Gallery calendar</a>
+      </div>
+      {can(c, 'committee.view') ? <a class="btn btn-dark" href="/committee">Committee</a> : null}
+      {can(c, 'artist.self') ? <a class="btn" href="/artist">My artwork</a> : null}
+      <p class="small muted center">Sales, visitors and shift checklists are on the front desk tablet.</p>
+    </PhoneShell>
+  ));
+});
+
+// ---------- Roster ----------
+phone.get('/roster', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const all = c.req.query('all') === '1';
+  const now = today(s.gallery.timezone);
+  const from = c.req.query('from') ?? now;
+  const to = addDays(from, 34);
+  await materialiseRegulars(db, s);
+  const days = await buildRoster(db, s, from, to);
+  const slots = days.flatMap((d) => d.slots.map((x) => ({ ...x, day: d }))).filter((x) => !x.past && (all || x.open > 0));
+  const me = c.get('person')!;
+  return render(c, 'Pick a shift', (
+    <PhoneShell label={all ? 'Gallery calendar' : 'Pick a shift'} back="/">
+      <h1>{all ? 'Who’s on' : 'Pick a shift'}</h1>
+      <div class="grid2">
+        <a class={`btn btn-sm ${all ? '' : 'btn-dark'}`} href="/roster">Needs someone</a>
+        <a class={`btn btn-sm ${all ? 'btn-dark' : ''}`} href="/roster?all=1">All shifts</a>
+      </div>
+      <Flash msg={msg(c)} kind="warn" />
+      <div class="row" style="justify-content:space-between">
+        <a class="btn btn-sm" href={`/roster?from=${addDays(from, -35) < now ? now : addDays(from, -35)}${all ? '&all=1' : ''}`} aria-label="Earlier">‹</a>
+        <b>{monthName(from)}</b>
+        <a class="btn btn-sm" href={`/roster?from=${addDays(from, 35)}${all ? '&all=1' : ''}`} aria-label="Later">›</a>
+      </div>
+      {slots.length === 0 ? <p class="muted">{all ? 'No shifts in this period.' : 'Every shift in this period is covered. Thank you!'}</p> : null}
+      {slots.map((x) =>
+        x.open > 0 && !x.people.some((p) => p.id === me.id) ? (
+          <a class="shift open" href={`/roster/take?date=${x.date}&slot=${x.slot}`}>
+            <span><b>{prettyDate(x.date)}</b><small>{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.length ? x.people.map((p) => p.name).join(', ') + ' + ' : ''}{x.open} needed</small></span>
+            <b>Take it ›</b>
+          </a>
+        ) : (
+          <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || '—'}</span></div>
+        ),
+      )}
+      <p class="small muted center">Yellow shifts still need a volunteer.</p>
+    </PhoneShell>
+  ));
+});
+
+phone.get('/roster/take', async (c) => {
+  const s = c.get('settings');
+  const date = c.req.query('date') ?? '';
+  const slot = c.req.query('slot') ?? '';
+  const def = shiftsForDate(s, date).find((d) => d.id === slot);
+  if (!def) return c.redirect('/roster');
+  const others = await c.env.DB.prepare('SELECT p.name FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.date = ? AND s.slot = ?').bind(date, slot).all<{ name: string }>();
+  return render(c, 'Confirm shift', (
+    <PhoneShell label="Step 2 of 2" back="/roster">
+      <h1>Is this right?</h1>
+      <div class="panel"><b style="font-size:22px">{prettyDate(date, true)}</b><p style="font-size:18px">{prettyTime(def.start)} – {prettyTime(def.end)}</p><p class="muted">You'll be on with: {(others.results ?? []).map((o) => o.name).join(', ') || 'nobody yet'}</p></div>
+      <p class="muted">We'll email you a reminder the day before. You can drop the shift here up to {s.roster.drop_days_before} days before.</p>
+      <form method="post" action="/roster/take" class="stack" style="margin-top:auto">
+        <input type="hidden" name="date" value={date} /><input type="hidden" name="slot" value={slot} />
+        <button class="btn btn-primary btn-big">Yes, put me on</button>
+        <a class="btn-link center" href="/roster">Choose a different shift</a>
+      </form>
+    </PhoneShell>
+  ));
+});
+
+phone.post('/roster/take', async (c) => {
+  const f = await form(c);
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const check = await canSignUp(c.env.DB, s, p.id, !!p.inducted, f.date, f.slot);
+  if (!check.ok) return c.redirect(withMsg('/roster', check.reason));
+  const r = await c.env.DB.prepare(`INSERT INTO shift_signups (date, slot, person_id, source) VALUES (?, ?, ?, 'self')`).bind(f.date, f.slot, p.id).run();
+  await audit(c.env.DB, { personId: p.id, action: 'roster.signup', entity: 'shift_signup', entityId: r.meta.last_row_id, after: f });
+  const def = shiftsForDate(s, f.date).find((d) => d.id === f.slot)!;
+  return render(c, 'Thank you', (
+    <PhoneShell label="Done" back="/">
+      <div class="stack-lg center" style="padding-top:40px">
+        <div class="done-icon" aria-hidden="true">✓</div>
+        <h1>Thank you, {p.name.split(' ')[0]}!</h1>
+        <p>You're on <b>{prettyDate(f.date, true)}, {prettyTime(def.start)} – {prettyTime(def.end)}</b>. It's in the gallery calendar now.</p>
+        <a class="btn btn-mustard btn-big" href="/roster">Pick another shift</a>
+        <a class="btn-link" href="/">Back to home</a>
+      </div>
+    </PhoneShell>
+  ));
+});
+
+// ---------- My shifts: swap, drop, regular, time away ----------
+phone.get('/my-shifts', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const now = today(s.gallery.timezone);
+  await materialiseRegulars(db, s);
+  const mine = await db.prepare(`SELECT s.id, s.date, s.slot, s.source, (SELECT status FROM swap_requests w WHERE w.signup_id = s.id AND w.status = 'open') AS swap
+     FROM shift_signups s WHERE s.person_id = ? AND s.date >= ? ORDER BY s.date, s.slot`).bind(p.id, now).all<{ id: number; date: string; slot: string; source: string; swap: string | null }>();
+  const regs = await db.prepare('SELECT id, weekday, slot, every_weeks FROM regular_shifts WHERE person_id = ? AND active = 1').bind(p.id).all<{ id: number; weekday: number; slot: string; every_weeks: number }>();
+  const away = await db.prepare('SELECT id, date_from, date_to, note FROM time_away WHERE person_id = ? AND date_to >= ? ORDER BY date_from').bind(p.id, now).all<{ id: number; date_from: string; date_to: string; note: string | null }>();
+  const openSwaps = await db.prepare(`SELECT w.id, s.date, s.slot, p.name FROM swap_requests w JOIN shift_signups s ON s.id = w.signup_id JOIN people p ON p.id = w.requested_by
+     WHERE w.status = 'open' AND w.requested_by != ? AND s.date >= ? ORDER BY s.date`).bind(p.id, now).all<{ id: number; date: string; slot: string; name: string }>();
+  const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const slotLabel = (date: string, slot: string) => {
+    const d = shiftsForDate(s, date).find((x) => x.id === slot);
+    return d ? `${prettyTime(d.start)} – ${prettyTime(d.end)}` : slot;
+  };
+  const allSlots = [...new Map(s.hours.flatMap((h) => h.shifts).map((x) => [x.id, x])).values()];
+  return render(c, 'My shifts', (
+    <PhoneShell label="My shifts" back="/" footer="A swap request goes to everyone. Your shift stays yours until someone accepts.">
+      <Flash msg={msg(c)} />
+      {(openSwaps.results ?? []).length ? (
+        <div class="stack"><h2>Swap requests</h2>{(openSwaps.results ?? []).map((w) => (
+          <form method="post" action={`/swaps/${w.id}/take`} class="shift open"><span><b>{prettyDate(w.date)}</b><small>{slotLabel(w.date, w.slot)} · {w.name} asked</small></span><button class="btn btn-sm btn-dark">I can take it</button></form>
+        ))}</div>
+      ) : null}
+      <h2>Coming up</h2>
+      {(mine.results ?? []).length === 0 ? <p class="muted">No shifts booked. <a href="/roster">Pick one</a>.</p> : null}
+      {(mine.results ?? []).map((m) => (
+        <div class="card stack" style={m.swap ? 'border-color:var(--mustard)' : ''}>
+          <div class="row" style="justify-content:space-between"><span><b>{prettyDate(m.date, true)}</b><br /><small>{slotLabel(m.date, m.slot)}{m.source === 'regular' ? ' · regular' : ''}</small></span>{m.swap ? <Pill color="mustard">Swap requested</Pill> : <Pill color="cream">Booked</Pill>}</div>
+          {!m.swap ? (
+            <div class="grid2">
+              <form method="post" action={`/my-shifts/${m.id}/swap`}><button class="btn btn-sm btn-block">Ask for a swap</button></form>
+              <form method="post" action={`/my-shifts/${m.id}/drop`}><button class="btn btn-sm btn-block btn-danger">Drop shift</button></form>
+            </div>
+          ) : (
+            <form method="post" action={`/my-shifts/${m.id}/unswap`}><button class="btn btn-sm btn-block">Cancel swap request</button></form>
+          )}
+        </div>
+      ))}
+      <h2>My regular shift</h2>
+      {(regs.results ?? []).map((r) => (
+        <form method="post" action={`/my-shifts/regular/${r.id}/stop`} class="panel row" style="justify-content:space-between">
+          <span><b>{r.every_weeks === 1 ? 'Every' : r.every_weeks === 2 ? 'Every 2nd' : `Every ${r.every_weeks}th`} {DAYS[r.weekday]}</b><br /><small>{allSlots.find((x) => x.id === r.slot)?.label ?? r.slot}</small></span>
+          <button class="btn btn-sm">Stop</button>
+        </form>
+      ))}
+      <details class="card"><summary style="min-height:44px;display:flex;align-items:center;font-weight:500">+ Add a regular shift</summary>
+        <form method="post" action="/my-shifts/regular" class="stack" style="margin-top:10px">
+          <label class="field">Day<select name="weekday">{DAYS.map((d, i) => (s.hours[i]?.open ? <option value={i}>{d}</option> : null))}</select></label>
+          <label class="field">Shift<select name="slot">{allSlots.map((x) => <option value={x.id}>{x.label}</option>)}</select></label>
+          <label class="field">How often<select name="every"><option value="1">Every week</option><option value="2">Every 2nd week</option><option value="4">Every 4th week</option></select></label>
+          <label class="field">Starting<input type="date" name="start" value={now} min={now} required /></label>
+          <button class="btn btn-primary">Save regular shift</button>
+        </form>
+      </details>
+      <h2>Time away</h2>
+      {(away.results ?? []).map((a) => (
+        <form method="post" action={`/my-shifts/away/${a.id}/delete`} class="card row" style="justify-content:space-between"><span><b>{prettyDate(a.date_from)} – {prettyDate(a.date_to)}</b><br /><small>Regular shifts paused{a.note ? ` · ${a.note}` : ''}</small></span><button class="btn btn-sm">Remove</button></form>
+      ))}
+      <details class="card"><summary style="min-height:44px;display:flex;align-items:center;font-weight:500">+ Add time away</summary>
+        <form method="post" action="/my-shifts/away" class="stack" style="margin-top:10px">
+          <div class="grid2"><label class="field">From<input type="date" name="from" min={now} required /></label><label class="field">To<input type="date" name="to" min={now} required /></label></div>
+          <label class="field">Note (optional)<input name="note" /></label>
+          <button class="btn btn-primary">Save</button>
+        </form>
+      </details>
+    </PhoneShell>
+  ));
+});
+
+async function ownSignup(c: any, id: number) {
+  return c.env.DB.prepare('SELECT id, date, slot, person_id, source FROM shift_signups WHERE id = ?').bind(id).first() as Promise<{ id: number; date: string; slot: string; person_id: number; source: string } | null>;
+}
+
+phone.post('/my-shifts/:id/drop', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const row = await ownSignup(c, Number(c.req.param('id')));
+  if (!row || row.person_id !== p.id) return c.redirect('/my-shifts');
+  const check = canDrop(s, row.date);
+  if (!check.ok) return c.redirect(withMsg('/my-shifts', check.reason));
+  if (row.source === 'regular') {
+    const reg = await c.env.DB.prepare('SELECT id FROM regular_shifts WHERE person_id = ? AND slot = ? AND weekday = ? AND active = 1').bind(p.id, row.slot, weekday(row.date)).first<{ id: number }>();
+    if (reg) await c.env.DB.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
+  }
+  await c.env.DB.prepare(`UPDATE swap_requests SET status = 'cancelled' WHERE signup_id = ?`).bind(row.id).run();
+  await c.env.DB.prepare('DELETE FROM shift_signups WHERE id = ?').bind(row.id).run();
+  await audit(c.env.DB, { personId: p.id, action: 'roster.drop', entity: 'shift_signup', entityId: row.id, before: row });
+  return c.redirect(withMsg('/my-shifts', `Dropped ${prettyDate(row.date)}. Thanks for letting us know early.`));
+});
+
+phone.post('/my-shifts/:id/swap', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const row = await ownSignup(c, Number(c.req.param('id')));
+  if (!row || row.person_id !== p.id) return c.redirect('/my-shifts');
+  await c.env.DB.prepare('INSERT INTO swap_requests (signup_id, requested_by) VALUES (?, ?)').bind(row.id, p.id).run();
+  const def = shiftsForDate(s, row.date).find((d) => d.id === row.slot);
+  const to = await recipientsFor(c.env.DB, ['volunteer']);
+  await sendTemplate(c.env, s, to.filter((e) => e !== p.email), 'swap', { name: p.name, shift: `${prettyDate(row.date, true)}, ${def ? prettyTime(def.start) + ' – ' + prettyTime(def.end) : ''}`, link: `${c.env.BASE_URL}/my-shifts` });
+  return c.redirect(withMsg('/my-shifts', 'Swap request sent to everyone. Your shift stays yours until someone accepts.'));
+});
+
+phone.post('/my-shifts/:id/unswap', async (c) => {
+  const p = c.get('person')!;
+  await c.env.DB.prepare(`UPDATE swap_requests SET status = 'cancelled' WHERE signup_id = ? AND requested_by = ? AND status = 'open'`).bind(Number(c.req.param('id')), p.id).run();
+  return c.redirect('/my-shifts');
+});
+
+phone.post('/swaps/:id/take', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const w = await db.prepare(`SELECT w.id, w.signup_id, w.requested_by, s.date, s.slot FROM swap_requests w JOIN shift_signups s ON s.id = w.signup_id WHERE w.id = ? AND w.status = 'open'`).bind(Number(c.req.param('id'))).first<{ id: number; signup_id: number; requested_by: number; date: string; slot: string }>();
+  if (!w) return c.redirect(withMsg('/my-shifts', 'Someone has already taken that shift.'));
+  const clash = await db.prepare('SELECT 1 FROM shift_signups WHERE date = ? AND slot = ? AND person_id = ?').bind(w.date, w.slot, p.id).first();
+  if (clash) return c.redirect(withMsg('/my-shifts', 'You’re already on that shift.'));
+  // Conditional update so two people can't take the same swap.
+  const upd = await db.prepare(`UPDATE swap_requests SET status = 'taken', taken_by = ? WHERE id = ? AND status = 'open'`).bind(p.id, w.id).run();
+  if (!upd.meta.changes) return c.redirect(withMsg('/my-shifts', 'Someone has just taken that shift.'));
+  await db.prepare(`UPDATE shift_signups SET person_id = ?, source = 'swap' WHERE id = ?`).bind(p.id, w.signup_id).run();
+  await audit(db, { personId: p.id, action: 'roster.swap', entity: 'swap_request', entityId: w.id, after: { from: w.requested_by, to: p.id } });
+  const req = await db.prepare('SELECT email, name FROM people WHERE id = ?').bind(w.requested_by).first<{ email: string; name: string }>();
+  if (req?.email) {
+    const { sendEmail } = await import('../lib/email');
+    await sendEmail(c.env, s, req.email, `${p.name} took your shift`, `Hi ${req.name},\n\n${p.name} has taken your shift on ${prettyDate(w.date, true)}. You're free that day.`);
+  }
+  return c.redirect(withMsg('/my-shifts', `Thank you — ${prettyDate(w.date)} is now yours.`));
+});
+
+phone.post('/my-shifts/regular', async (c) => {
+  const p = c.get('person')!;
+  const f = await form(c);
+  // Anchor = first matching weekday on/after the start date
+  let d = f.start;
+  while (weekday(d) !== Number(f.weekday)) d = addDays(d, 1);
+  await c.env.DB.prepare('INSERT INTO regular_shifts (person_id, weekday, slot, every_weeks, anchor_date) VALUES (?, ?, ?, ?, ?)').bind(p.id, Number(f.weekday), f.slot, Number(f.every) || 1, d).run();
+  await materialiseRegulars(c.env.DB, c.get('settings'));
+  return c.redirect(withMsg('/my-shifts', 'Regular shift saved. Matching shifts have been added to your list.'));
+});
+
+phone.post('/my-shifts/regular/:id/stop', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const id = Number(c.req.param('id'));
+  await c.env.DB.prepare('UPDATE regular_shifts SET active = 0 WHERE id = ? AND person_id = ?').bind(id, p.id).run();
+  // Remove future regular sign-ups that are outside the drop deadline window.
+  const cutoff = addDays(today(s.gallery.timezone), s.roster.drop_days_before);
+  await c.env.DB.prepare(`DELETE FROM shift_signups WHERE person_id = ? AND source = 'regular' AND date >= ?`).bind(p.id, cutoff).run();
+  return c.redirect(withMsg('/my-shifts', 'Regular shift stopped. Shifts in the next few days stay booked.'));
+});
+
+phone.post('/my-shifts/away', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const f = await form(c);
+  if (!f.from || !f.to || f.to < f.from) return c.redirect(withMsg('/my-shifts', 'Please check the dates.'));
+  await c.env.DB.prepare('INSERT INTO time_away (person_id, date_from, date_to, note) VALUES (?, ?, ?, ?)').bind(p.id, f.from, f.to, f.note || null).run();
+  const cutoff = addDays(today(s.gallery.timezone), s.roster.drop_days_before);
+  await c.env.DB.prepare(`DELETE FROM shift_signups WHERE person_id = ? AND source = 'regular' AND date BETWEEN ? AND ? AND date >= ?`).bind(p.id, f.from, f.to, cutoff).run();
+  return c.redirect(withMsg('/my-shifts', 'Time away saved. Your regular shifts are paused for those dates.'));
+});
+
+phone.post('/my-shifts/away/:id/delete', async (c) => {
+  await c.env.DB.prepare('DELETE FROM time_away WHERE id = ? AND person_id = ?').bind(Number(c.req.param('id')), c.get('person')!.id).run();
+  await materialiseRegulars(c.env.DB, c.get('settings'));
+  return c.redirect('/my-shifts');
+});
+
+// ---------- Messages (phone) ----------
+phone.get('/messages', async (c) => {
+  const tab = c.req.query('tab') === 'committee' ? 'committee' : 'shift';
+  return render(c, 'Messages', (
+    <PhoneShell label="Messages" back="/">
+      <Flash msg={msg(c)} />
+      <MessageList c={c} tab={tab} base="/messages" compact />
+    </PhoneShell>
+  ));
+});
+phone.post('/messages', async (c) => postMessage(c, c.get('person')!.id, '/messages'));
+phone.post('/messages/:id/edit', async (c) => editMessage(c, c.get('person')!.id, '/messages'));
+phone.post('/messages/:id/delete', async (c) => deleteMessage(c, c.get('person')!.id, '/messages'));
+phone.post('/messages/:id/done', async (c) => markDone(c, c.get('person')!.id, '/messages'));
+
+// ---------- Guides ----------
+phone.get('/guides', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const list = await guidesFor(c.env.DB, p.id);
+  const must = list.filter((g) => g.must_read);
+  const left = must.filter((g) => g.state !== 'read').length;
+  const q = (c.req.query('q') ?? '').toLowerCase();
+  const cat = c.req.query('cat');
+  const shown = list.filter((g) => (!q || g.title.toLowerCase().includes(q)) && (!cat || g.category === cat));
+  return render(c, 'How do I…?', (
+    <PhoneShell label="How do I…?" back="/">
+      <form method="get" class="row"><label class="visually-hidden" for="q">Search the guides</label><input id="q" name="q" placeholder="Search the guides" value={c.req.query('q') ?? ''} class="grow" /><button class="btn btn-sm">Search</button></form>
+      <div class="row" style="justify-content:space-between"><h1>Must read</h1><b style={`color:${left ? 'var(--red)' : 'var(--olive)'}`}>{left ? `${left} to read` : 'All read'}</b></div>
+      {must.map((g) => (
+        <a class="shift" href={`/guides/${g.id}`} style={g.state !== 'read' ? 'border:1.5px solid var(--red)' : ''}>
+          <span><b>{g.title}</b><small class="muted">{g.state === 'read' ? 'You read this' : g.state === 'updated' ? 'Changed since you read it' : 'Not read yet'}</small></span>
+          <Pill color={g.state === 'read' ? 'cream' : 'red'}>{g.state === 'read' ? 'Read' : g.state === 'updated' ? 'Updated' : 'New'}</Pill>
+        </a>
+      ))}
+      <h2>All guides</h2>
+      <div class="grid2">{s.guides.categories.map((k) => <a class={`btn btn-sm ${cat === k ? 'btn-dark' : ''}`} href={`/guides?cat=${encodeURIComponent(k)}`}>{k}</a>)}</div>
+      {shown.filter((g) => !g.must_read || q || cat).map((g) => <a class="shift" href={`/guides/${g.id}`}><span><b>{g.title}</b><small class="muted">{g.category}</small></span><span>›</span></a>)}
+      <form method="post" action="/guides/tips-reset"><button class="btn-link">Show onboarding tips again</button></form>
+    </PhoneShell>
+  ));
+});
+
+phone.get('/guides/:id', async (c) => {
+  const p = c.get('person')!;
+  const g = await guideBody(c, Number(c.req.param('id')), p.id);
+  if (!g) return c.redirect('/guides');
+  return render(c, g.title, (
+    <PhoneShell label={g.must_read ? 'Must read' : g.category} back="/guides">
+      <h1>{g.title}</h1>
+      <p class="small muted">Version {g.version} · updated {prettyStamp(g.updated_at, c.get('settings').gallery.timezone)}</p>
+      {g.state === 'updated' && g.changes_note ? <div class="panel" style="background:var(--mustard)"><b>What's changed</b><p>{g.changes_note}</p></div> : null}
+      <article class="guide" style="font-size:17px;line-height:1.7" dangerouslySetInnerHTML={{ __html: g.html }} />
+      {g.must_read ? (
+        g.state === 'read' ? <p class="center" style="color:var(--olive);font-weight:500">✓ You confirmed you read this version</p> : (
+          <form method="post" action={`/guides/${g.id}/read`}><button class="btn btn-primary btn-big btn-block">I've read and understood this</button></form>
+        )
+      ) : null}
+    </PhoneShell>
+  ));
+});
+
+phone.post('/guides/:id/read', async (c) => {
+  await ackGuide(c.env.DB, Number(c.req.param('id')), c.get('person')!.id);
+  return c.redirect('/guides');
+});
+
+phone.post('/guides/tips-reset', async (c) => {
+  await c.env.DB.prepare(`UPDATE people SET tips_hidden = '[]' WHERE id = ?`).bind(c.get('person')!.id).run();
+  return c.redirect(withMsg('/', 'Onboarding tips will show again.'));
+});
+
+// ---------- Induction ----------
+phone.get('/getting-started', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const done = new Set(((await c.env.DB.prepare('SELECT step FROM induction_steps WHERE person_id = ?').bind(p.id).all<{ step: string }>()).results ?? []).map((r) => r.step));
+  const steps = s.induction.steps;
+  const n = steps.filter((x) => done.has(x.id)).length;
+  return render(c, 'Getting started', (
+    <PhoneShell label="Getting started" back="/" footer={p.inducted ? 'You are signed off for solo shifts.' : 'You can pick up shifts alongside an experienced volunteer now. Solo shifts open once the committee signs you off.'}>
+      <h1>Welcome to Rain Moth, {p.name.split(' ')[0]}</h1>
+      <p>Finish these steps before your first solo shift. {n} of {steps.length} done.</p>
+      <div style="height:8px;border-radius:999px;background:var(--line)"><div style={`height:8px;border-radius:999px;background:var(--olive);width:${Math.round((n / Math.max(1, steps.length)) * 100)}%`} /></div>
+      <Flash msg={msg(c)} />
+      {steps.map((st, i) => (
+        <div class="card row">
+          <span class="badge" style={`width:32px;height:32px;${done.has(st.id) ? 'background:var(--olive)' : 'background:#fff;color:var(--ink);border:2px solid var(--ink)'}`}>{done.has(st.id) ? '✓' : i + 1}</span>
+          <span class="grow"><b>{st.title}</b><br /><small class="muted">{done.has(st.id) ? 'Done' : st.text}</small></span>
+        </div>
+      ))}
+      {!done.has('details') ? (
+        <form method="post" action="/getting-started/details" class="card stack">
+          <h2>Your details</h2>
+          <label class="field">Mobile<input type="tel" name="phone" value={p.phone ?? ''} required /></label>
+          <label class="field">Emergency contact (name and phone)<input name="emergency" required /></label>
+          <button class="btn btn-primary">Save my details</button>
+        </form>
+      ) : null}
+      {!done.has('guides') ? <a class="btn" href="/guides">Read the must-read guides</a> : null}
+    </PhoneShell>
+  ));
+});
+
+phone.post('/getting-started/details', async (c) => {
+  const p = c.get('person')!;
+  const f = await form(c);
+  await c.env.DB.prepare('UPDATE people SET phone = ?, emergency_contact = ? WHERE id = ?').bind(f.phone, f.emergency, p.id).run();
+  await c.env.DB.prepare(`INSERT OR IGNORE INTO induction_steps (person_id, step) VALUES (?, 'details')`).bind(p.id).run();
+  return c.redirect(withMsg('/getting-started', 'Details saved.'));
+});

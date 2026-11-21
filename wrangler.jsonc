@@ -1,0 +1,41 @@
+{
+  // Rain Moth Volunteer Portal — Cloudflare Worker config.
+  // Nothing gallery-specific lives here: IDs and secrets are set per environment.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rainmoth-portal",
+  "main": "src/index.tsx",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rainmoth-portal",
+      // Run `npx wrangler d1 create rainmoth-portal` and paste the id it prints.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [
+    // Photos, receipts and application images. Create with `npx wrangler r2 bucket create rainmoth-portal-uploads`.
+    { "binding": "UPLOADS", "bucket_name": "rainmoth-portal-uploads" }
+  ],
+  "vars": {
+    // Public address of the portal, used in emails. No trailing slash.
+    "BASE_URL": "http://localhost:8787",
+    // Optional fallback only. The Drive folder is normally chosen by the committee in
+    // Settings › Google Drive and Sheets. Never Drive root.
+    "GOOGLE_DRIVE_ROOT_FOLDER_ID": "",
+    // "true" only for demos: no sign-in needed, PIN screens accept any 4 digits, access notes shown.
+    "DEMO_MODE": "false"
+  },
+  "triggers": {
+    // Every 5 minutes: not-opened / lone-volunteer alerts, scheduled emails, Sheets mirror.
+    "crons": ["*/5 * * * *"]
+  },
+  "observability": { "enabled": true }
+  // Secrets (never committed) — set with `npx wrangler secret put NAME`:
+  //   SESSION_SECRET, BANK_ENC_KEY, RESEND_API_KEY,
+  //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
+  //   TURNSTILE_SECRET (optional: spam check on the website's application form)
+}

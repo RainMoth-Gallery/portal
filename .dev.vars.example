@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local development (git-ignored). Use a TEST Drive folder, never the live one.
+SESSION_SECRET=change-me-to-a-long-random-string
+BANK_ENC_KEY=base64-32-byte-key-generate-with-openssl-rand-base64-32
+RESEND_API_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GOOGLE_REFRESH_TOKEN=
+GOOGLE_DRIVE_ROOT_FOLDER_ID=
+DEMO_MODE=true

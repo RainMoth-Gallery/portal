@@ -1,0 +1,48 @@
+/** @jsxImportSource hono/jsx */
+import type { Context } from 'hono';
+import type { Child } from 'hono/jsx';
+import type { AppEnv } from '../env';
+import { Layout, type AccessInfo } from '../views/ui';
+
+const PHONE = 'All volunteers, on their own phone';
+const DESK = 'Volunteers on shift — gallery tablet only';
+const COMMITTEE = 'Committee members — any device, once signed in';
+
+/** Who can see each area. Shown as a note in demo mode only. */
+const ACCESS: [RegExp, AccessInfo][] = [
+  [/^\/sign-in/, { who: 'Anyone whose email is on the volunteer list', detail: 'Everyone else is told to ask at the gallery.' }],
+  [/^\/desk\/dropoff/, { who: 'Committee only — committee PIN on the tablet', detail: 'Each committee member has their own PIN.' }],
+  [/^\/desk\/fix-sale/, { who: 'Committee only — committee PIN on the tablet', detail: 'Each committee member has their own PIN.' }],
+  [/^\/desk\/banking/, { who: 'Treasurer only — treasurer PIN on the tablet', detail: 'Only the treasurer (and a backup) have this PIN.' }],
+  [/^\/desk\/mailing-list/, { who: 'Visitors — handed the gallery tablet', detail: 'They only see this sign-up screen.' }],
+  [/^\/desk/, { who: DESK, detail: 'Phones are refused. The tablet is registered by the committee.' }],
+  [/^\/committee\/registers/, { who: 'Committee members only', detail: 'Child safety concerns: Child Safe Officer and president only.' }],
+  [/^\/committee\/settings/, { who: COMMITTEE, detail: 'Money settings: Treasurer only. Every change is logged.' }],
+  [/^\/committee/, { who: COMMITTEE, detail: 'Volunteers never see committee pages.' }],
+  [/^\/artist/, { who: 'Artists — each sees only their own work', detail: 'Full bank details are never shown, even to the artist.' }],
+  [/^\/getting-started/, { who: 'New volunteers, until the committee signs them off', detail: 'Existing volunteers never see this.' }],
+  [/^\//, { who: PHONE, detail: 'Shift tasks, sales and visitors are not shown on phones.' }],
+];
+
+export function render(c: Context<AppEnv>, title: string, body: Child, status: 200 | 400 | 403 | 404 = 200) {
+  const path = new URL(c.req.url).pathname;
+  const access = c.get('demo') ? ACCESS.find(([re]) => re.test(path))?.[1] ?? null : null;
+  return c.html(<Layout title={title} access={access}>{body}</Layout>, status);
+}
+
+/** Form helpers */
+export async function form(c: Context<AppEnv>): Promise<Record<string, string>> {
+  const f = await c.req.parseBody();
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(f)) out[k] = typeof v === 'string' ? v.trim() : '';
+  return out;
+}
+
+export function msg(c: Context<AppEnv>): string | null {
+  return c.req.query('msg') ?? null;
+}
+
+export function withMsg(path: string, m: string): string {
+  const [base, hash] = path.split('#');
+  return `${base}${base.includes('?') ? '&' : '?'}msg=${encodeURIComponent(m)}${hash ? `#${hash}` : ''}`;
+}

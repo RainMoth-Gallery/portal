@@ -1,0 +1,26 @@
+{
+  "name": "rainmoth-portal",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:migrate:local": "wrangler d1 migrations apply rainmoth-portal --local",
+    "db:migrate:remote": "wrangler d1 migrations apply rainmoth-portal --remote",
+    "db:seed:local": "wrangler d1 execute rainmoth-portal --local --file=seed/demo.sql",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "hono": "^4.13.19"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261121.1",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1",
+    "wrangler": "^4.166.0"
+  },
+  "private": true,
+  "type": "module"
+}

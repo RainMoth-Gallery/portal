@@ -1,0 +1,124 @@
+import type { Settings, ShiftDef } from './defaults';
+import { addDays, daysBetween, today, weekday } from './time';
+
+export type SlotPerson = { id: number; name: string; signupId: number; source: string };
+export type Slot = {
+  date: string;
+  slot: string;
+  label: string;
+  start: string;
+  end: string;
+  needed: number;
+  people: SlotPerson[];
+  open: number;          // places still needed
+  past: boolean;
+};
+export type Day = { date: string; closed: boolean; closureReason: string | null; slots: Slot[] };
+
+export function shiftsForDate(settings: Settings, date: string): ShiftDef[] {
+  const d = settings.hours[weekday(date)];
+  return d && d.open ? d.shifts : [];
+}
+
+/** Is a date inside a closure? */
+export async function closureFor(db: D1Database, date: string): Promise<string | null> {
+  const r = await db.prepare('SELECT reason FROM closures WHERE ? BETWEEN date_from AND date_to LIMIT 1').bind(date).first<{ reason: string }>();
+  return r?.reason ?? null;
+}
+
+/**
+ * Turn regular shifts ("every 2nd Saturday") into real sign-ups for the coming weeks.
+ * Safe to run any number of times. Skips closures, time away and dates the volunteer dropped.
+ */
+export async function materialiseRegulars(db: D1Database, settings: Settings) {
+  const tz = settings.gallery.timezone;
+  const from = today(tz);
+  const to = addDays(from, settings.roster.signup_weeks_ahead * 7);
+  const regs = await db.prepare('SELECT id, person_id, weekday, slot, every_weeks, anchor_date FROM regular_shifts WHERE active = 1').all<{
+    id: number; person_id: number; weekday: number; slot: string; every_weeks: number; anchor_date: string;
+  }>();
+  for (const r of regs.results ?? []) {
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      if (weekday(d) !== r.weekday) continue;
+      const weeks = Math.floor(daysBetween(r.anchor_date, d) / 7);
+      if (weeks < 0 || weeks % Math.max(1, r.every_weeks) !== 0) continue;
+      if (!shiftsForDate(settings, d).some((s) => s.id === r.slot)) continue;
+      if (await closureFor(db, d)) continue;
+      const skip = await db.prepare('SELECT 1 FROM regular_skips WHERE regular_id = ? AND date = ?').bind(r.id, d).first();
+      if (skip) continue;
+      const away = await db.prepare('SELECT 1 FROM time_away WHERE person_id = ? AND ? BETWEEN date_from AND date_to').bind(r.person_id, d).first();
+      if (away) continue;
+      await db.prepare(`INSERT OR IGNORE INTO shift_signups (date, slot, person_id, source) VALUES (?, ?, ?, 'regular')`).bind(d, r.slot, r.person_id).run();
+    }
+  }
+}
+
+/** Build the roster for a range of dates. */
+export async function buildRoster(db: D1Database, settings: Settings, from: string, to: string): Promise<Day[]> {
+  const tz = settings.gallery.timezone;
+  const now = today(tz);
+  const signups = await db
+    .prepare(`SELECT s.id, s.date, s.slot, s.source, p.id AS pid, p.name FROM shift_signups s JOIN people p ON p.id = s.person_id
+              WHERE s.date BETWEEN ? AND ? ORDER BY s.created_at`)
+    .bind(from, to)
+    .all<{ id: number; date: string; slot: string; source: string; pid: number; name: string }>();
+  const closures = await db
+    .prepare('SELECT date_from, date_to, reason FROM closures WHERE date_to >= ? AND date_from <= ?')
+    .bind(from, to)
+    .all<{ date_from: string; date_to: string; reason: string }>();
+  const days: Day[] = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const closure = (closures.results ?? []).find((c) => d >= c.date_from && d <= c.date_to);
+    const defs = closure ? [] : shiftsForDate(settings, d);
+    const slots: Slot[] = defs.map((def) => {
+      const people = (signups.results ?? [])
+        .filter((s) => s.date === d && s.slot === def.id)
+        .map((s) => ({ id: s.pid, name: s.name, signupId: s.id, source: s.source }));
+      return {
+        date: d, slot: def.id, label: def.label, start: def.start, end: def.end, needed: def.volunteers,
+        people, open: Math.max(0, def.volunteers - people.length), past: d < now,
+      };
+    });
+    days.push({ date: d, closed: !!closure || !settings.hours[weekday(d)]?.open, closureReason: closure?.reason ?? null, slots });
+  }
+  return days;
+}
+
+export type SignupCheck = { ok: true } | { ok: false; reason: string };
+
+export async function canSignUp(db: D1Database, settings: Settings, personId: number, inducted: boolean, date: string, slotId: string): Promise<SignupCheck> {
+  const tz = settings.gallery.timezone;
+  const now = today(tz);
+  if (date < now) return { ok: false, reason: 'That shift has already passed.' };
+  if (daysBetween(now, date) > settings.roster.signup_weeks_ahead * 7) return { ok: false, reason: 'That date isn’t open for sign-up yet.' };
+  const def = shiftsForDate(settings, date).find((s) => s.id === slotId);
+  if (!def) return { ok: false, reason: 'The gallery isn’t open then.' };
+  if (await closureFor(db, date)) return { ok: false, reason: 'The gallery is closed that day.' };
+  const rows = await db.prepare('SELECT s.person_id, p.inducted FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.date = ? AND s.slot = ?').bind(date, slotId).all<{ person_id: number; inducted: number }>();
+  const list = rows.results ?? [];
+  if (list.some((r) => r.person_id === personId)) return { ok: false, reason: 'You’re already on that shift.' };
+  if (list.length >= def.volunteers) return { ok: false, reason: 'Someone has just taken that shift.' };
+  if (settings.roster.require_induction_for_solo && !inducted && !list.some((r) => r.inducted)) {
+    return { ok: false, reason: 'Until the committee signs you off, please pick a shift where an experienced volunteer is already rostered.' };
+  }
+  return { ok: true };
+}
+
+export function canDrop(settings: Settings, date: string): SignupCheck {
+  const days = daysBetween(today(settings.gallery.timezone), date);
+  if (days < 0) return { ok: false, reason: 'That shift has passed.' };
+  if (days < settings.roster.drop_days_before) {
+    return { ok: false, reason: `Shifts can only be dropped ${settings.roster.drop_days_before} or more days ahead. Please ask for a swap or phone the roster coordinator.` };
+  }
+  return { ok: true };
+}
+
+/** Which slot is "now" on the tablet, and which comes next today. */
+export function currentSlot(settings: Settings, date: string, minutes: number): ShiftDef | null {
+  const defs = shiftsForDate(settings, date);
+  return defs.find((s) => toMin(s.start) <= minutes && minutes < toMin(s.end)) ?? defs.find((s) => minutes < toMin(s.start)) ?? defs[defs.length - 1] ?? null;
+}
+function toMin(t: string) {
+  const [h, m] = t.split(':').map(Number);
+  return h * 60 + (m || 0);
+}
