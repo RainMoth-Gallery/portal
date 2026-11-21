@@ -12,7 +12,7 @@
       "binding": "DB",
       "database_name": "rainmoth-portal",
       // Run `npx wrangler d1 create rainmoth-portal` and paste the id it prints.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "b5939f50-024d-44e2-a564-a6ea5fd7a2e4",
       "migrations_dir": "migrations"
     }
   ],
@@ -22,7 +22,7 @@
   ],
   "vars": {
     // Public address of the portal, used in emails. No trailing slash.
-    "BASE_URL": "http://localhost:8787",
+    "BASE_URL": "https://volunteers.rainmoth.org",
     // Optional fallback only. The Drive folder is normally chosen by the committee in
     // Settings › Google Drive and Sheets. Never Drive root.
     "GOOGLE_DRIVE_ROOT_FOLDER_ID": "",
