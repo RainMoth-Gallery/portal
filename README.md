@@ -79,8 +79,12 @@ In `wrangler.jsonc` set `BASE_URL` to `https://volunteers.rainmoth.org` and keep
 Secrets:
 
 ```bash
-openssl rand -hex 32      | npx wrangler secret put SESSION_SECRET
-openssl rand -base64 32   | npx wrangler secret put BANK_ENC_KEY     # keep a copy somewhere safe — losing it loses stored bank details
+# Make two random values (works on Windows, Mac and Linux):
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"      # for SESSION_SECRET
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"   # for BANK_ENC_KEY — keep a copy somewhere safe
+
+npx wrangler secret put SESSION_SECRET     # paste the value when asked
+npx wrangler secret put BANK_ENC_KEY
 npx wrangler secret put RESEND_API_KEY
 ```
 
@@ -100,7 +104,10 @@ Deploy with `npm run deploy`, then in the Cloudflare dashboard add the custom do
 ### 3. Google Drive and Sheets (optional but recommended)
 
 1. In Google Cloud Console create a project, enable **Google Drive API** and **Google Sheets API**,
-   and create an OAuth client (type "Web application").
+   set up the OAuth consent screen (External), and create an OAuth client (type "Web application")
+   with `https://developers.google.com/oauthplayground` as an authorised redirect URI.
+   **Set the consent screen's publishing status to "In production"** before getting the token —
+   while it is "Testing", Google's refresh tokens stop working after 7 days.
 2. Use the [OAuth Playground](https://developers.google.com/oauthplayground) with your own client
    ID/secret and the scope `https://www.googleapis.com/auth/drive` to get a refresh token for the
    Google account that will own the files.
