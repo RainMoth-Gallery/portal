@@ -12,6 +12,7 @@ import { settingsRoutes } from './routes/settings';
 import { committee } from './routes/committee';
 import { members } from './routes/members';
 import { people, committeeSearch } from './routes/people';
+import { pipelines, meeting, monthEnd } from './routes/pipelines';
 import { artist } from './routes/artist';
 import { phone } from './routes/phone';
 import { runJobs } from './lib/jobs';
@@ -63,6 +64,9 @@ app.route('/committee/settings', settingsRoutes);
 app.route('/committee/members', members);
 app.route('/committee/people', people);
 app.route('/committee/search', committeeSearch);
+app.route('/committee/pipelines', pipelines);
+app.route('/committee/meeting', meeting);
+app.route('/committee/month-end', monthEnd);
 app.route('/committee', committee);
 app.route('/artist', artist);
 app.route('/', phone); // last: its sign-in check covers everything not matched above

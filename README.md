@@ -10,6 +10,9 @@ public website (rainmoth.org, Astro + Pages CMS).
   or treasurer PIN.
 - **Committee** (any device once signed in), one menu item per job:
   - **To do**: everything waiting for someone, each with the button that deals with it, plus the roster and messages.
+    Tabs: **Pipelines** (new volunteers, membership, artists and their work, maintenance: stages with counts and one
+    button to move each thing on), **Committee meeting** (everything waiting for a decision, printable; record
+    membership decisions in one go) and **Month end** (checklist ticked off each month).
   - **Roster**: calendar, closures, workshops.
   - **People**: everyone in one list (logins and members), one page per person, members, Friends of the Rain Moth
     (the newsletter list), phone list, gallery tablets.

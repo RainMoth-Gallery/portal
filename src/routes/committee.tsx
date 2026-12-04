@@ -35,16 +35,16 @@ export function toCsv(rows: Record<string, unknown>[]): string {
 
 // ---------- Shared queries ----------
 /** Volunteers who started a shift and never ended it (yesterday or earlier, or more than 8 hours ago). */
-async function shiftAlerts(db: D1Database, now: string) {
+export async function shiftAlerts(db: D1Database, now: string) {
   return (await db.prepare(`SELECT l.id, l.date, l.slot, l.started_at, p.name, p.phone FROM shift_logs l JOIN people p ON p.id = l.person_id
      WHERE l.ended_at IS NULL AND l.marked_safe_by IS NULL AND (l.date < ? OR l.started_at < datetime('now', '-8 hours')) ORDER BY l.date`).bind(now).all<any>()).results ?? [];
 }
-async function artistPayoutsDue(db: D1Database) {
+export async function artistPayoutsDue(db: D1Database) {
   return (await db.prepare(`SELECT i.artist_id, a.name, a.email, GROUP_CONCAT(l.id) AS line_ids, GROUP_CONCAT(i.code || ' ' || i.title, '; ') AS items,
       SUM(l.price_cents * l.qty) AS gross, SUM(ROUND(l.price_cents * l.qty * (100 - COALESCE(i.commission_pct, 0)) / 100.0)) AS owed,
       (SELECT last4 FROM artist_bank b WHERE b.person_id = i.artist_id) AS last4, (SELECT verified_at FROM artist_bank b WHERE b.person_id = i.artist_id) AS verified
     FROM sale_lines l JOIN sales s ON s.id = l.sale_id JOIN items i ON i.id = l.item_id JOIN people a ON a.id = i.artist_id
-    WHERE s.status = 'ok' AND i.artist_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)
+    WHERE s.status = 'ok' AND i.artist_id IS NOT NULL AND i.status != 'reserved' AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)
     GROUP BY i.artist_id ORDER BY a.name`).all<any>()).results ?? [];
 }
 async function inductionPending(db: D1Database) {
@@ -95,7 +95,7 @@ async function RosterStrip({ c, weeksAhead = 5 }: { c: C; weeksAhead?: number })
 }
 
 /** One line on the To do page: what's waiting, and the one button that deals with it. */
-const Todo = ({ title, detail, urgent, children }: { title: Child; detail?: Child; urgent?: boolean; children?: Child }) => (
+export const Todo = ({ title, detail, urgent, children }: { title: Child; detail?: Child; urgent?: boolean; children?: Child }) => (
   <div class={`todo ${urgent ? 'urgent' : ''}`}><div><b>{title}</b>{detail ? <small class="muted">{detail}</small> : null}</div><div class="row">{children}</div></div>
 );
 
@@ -122,7 +122,7 @@ committee.get('/', async (c) => {
   const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + (openSlots.length ? 1 : 0);
   const here = '/committee';
   return render(c, 'To do', (
-    <CommitteeShell active="To do">
+    <CommitteeShell active="To do" tab="Waiting">
       <div class="row" style="justify-content:space-between"><h1>To do</h1><span class="muted">{prettyDate(now, true)}</span></div>
       <Flash msg={msg(c)} />
       <section class="box">
@@ -368,7 +368,7 @@ committee.post('/reports/:id', requirePerm('reports.manage'), async (c) => {
   const f = await form(c);
   await c.env.DB.prepare('UPDATE reports SET status = ?, status_note = ? WHERE id = ?').bind(f.status, f.note || null, Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'report.status', entity: 'report', entityId: c.req.param('id'), after: f });
-  return c.redirect(withMsg(`/committee/records#report-${c.req.param('id')}`, 'Saved.'));
+  return c.redirect(withMsg(backOr(f, `/committee/records#report-${c.req.param('id')}`), 'Saved.'));
 });
 
 committee.post('/payouts/:artist', requirePerm('money.edit'), async (c) => {
@@ -815,7 +815,8 @@ committee.post('/volunteers/:id/link', requirePerm('people.manage'), async (c) =
     const token = await createLoginToken(c.env.DB, p.id, 60 * 24);
     await sendTemplate(c.env, s, p.email, 'sign_in', { name: p.name.split(' ')[0], link: `${c.env.BASE_URL}/sign-in/${token}` });
   }
-  return c.redirect(backTo(Number(c.req.param('id')), 'Sign-in link sent.'));
+  const id = Number(c.req.param('id'));
+  return c.redirect(withMsg(backOr(await form(c), `/committee/people/${id}`), p?.email ? `Sign-in link sent to ${p.name}.` : 'No email address, so no link was sent.'));
 });
 committee.post('/volunteers/:id/signoff', async (c) => {
   const f = await form(c);

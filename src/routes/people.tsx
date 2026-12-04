@@ -30,13 +30,13 @@ const MEMBER_PILL: Record<MemberStatus, 'olive' | 'red' | 'mustard' | 'cream' | 
 };
 
 type PersonRow = { id: number; name: string; email: string | null; phone: string | null; roles: string; active: number; inducted: number; last_seen_at: string | null };
-type Row = {
+export type Row = {
   kind: 'person' | 'member'; id: number; href: string; name: string; email: string | null; phone: string | null;
   roles: string[]; active: boolean; inducted: boolean; login: boolean; member: MemberRow | null; status: MemberStatus | null; lastSeen: string | null;
 };
 
 /** Everyone: portal logins, plus members who don't have one. Membership is matched by link, then by email. */
-async function everyone(c: C): Promise<Row[]> {
+export async function everyone(c: C): Promise<Row[]> {
   const s = c.get('settings');
   const db = c.env.DB;
   const now = today(s.gallery.timezone);
@@ -153,7 +153,7 @@ people.get('/:id{[0-9]+}', async (c) => {
   const isArtist = roles.includes('artist');
   const art = isArtist ? await db.prepare(`SELECT SUM(status = 'in_gallery') AS showing, SUM(status IN ('reserved', 'sold')) AS sold, SUM(status = 'returning') AS collecting FROM items WHERE artist_id = ?`).bind(id).first<any>() : null;
   const owed = isArtist ? (await db.prepare(`SELECT SUM(ROUND(l.price_cents * l.qty * (100 - COALESCE(i.commission_pct, 0)) / 100.0)) AS owed FROM sale_lines l JOIN sales s ON s.id = l.sale_id JOIN items i ON i.id = l.item_id
-      WHERE s.status = 'ok' AND i.artist_id = ? AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)`).bind(id).first<{ owed: number | null }>())?.owed ?? 0 : 0;
+      WHERE s.status = 'ok' AND i.artist_id = ? AND i.status != 'reserved' AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)`).bind(id).first<{ owed: number | null }>())?.owed ?? 0 : 0;
   const ed = manage(c);
   const back = `/committee/people/${id}`;
   return render(c, p.name, (

@@ -253,3 +253,19 @@ form:has(input[name=how]:checked) .hide-if-how-chosen { display: none !important
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; } dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
 @media (max-width: 760px) { .header-search input { width: 100%; } .header-search { flex: 1 1 100%; } .subnav .inner { padding: 0 16px; gap: 0 18px; } }
 .data .pill { white-space: nowrap; }
+/* Pipelines */
+.stages { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.stage { flex: 1 1 0; min-width: 120px; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: var(--radius); border: 1.5px solid var(--line-strong); color: var(--ink); text-decoration: none; font-size: 15px; line-height: 1.25; }
+.stage .big-number { font-size: 30px; line-height: 1.1; }
+.stage.waiting { border-color: var(--red); border-width: 2px; }
+.stage.waiting .big-number { color: var(--red); }
+.stage[aria-current=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.stage[aria-current=true] .big-number { color: #fff; }
+.stage-arrow { align-self: center; color: var(--muted); font-size: 22px; }
+.print-only { display: none; }
+@media print {
+  .site-header, .no-print, .notice, .demo-note { display: none !important; }
+  .print-only { display: block; }
+  .box { border: 0; padding: 0; break-inside: avoid; }
+  select, input { border: 0 !important; background: none !important; appearance: none; }
+}

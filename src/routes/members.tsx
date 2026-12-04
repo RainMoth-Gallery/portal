@@ -154,24 +154,22 @@ members.post('/', requirePerm('people.manage'), async (c) => {
 });
 
 // ---------- Committee decision (6.5) / reinstatement (9.3) ----------
-members.post('/:id/decide', requirePerm('people.manage'), async (c) => {
+/** Record a committee decision on an application or reinstatement (rules 6.5, 9.3). Returns a message, and ok = false if nothing was recorded. */
+export async function decideMember(c: C, m: MemberRow, f: { decision?: string; meeting_date?: string; nominated_by?: string; seconded_by?: string; note?: string }): Promise<{ ok: boolean; msg: string }> {
   const s = c.get('settings');
   const db = c.env.DB;
-  const f = await form(c);
-  const m = await getMember(db, Number(c.req.param('id')));
-  if (!m) return c.redirect('/committee/members');
   const st = memberStatus(m, today(s.gallery.timezone), s.membership.grace_months);
   if (f.decision === 'decline') {
     await db.prepare(`UPDATE members SET declined_at = datetime('now'), meeting_date = ? WHERE id = ?`).bind(f.meeting_date || null, m.id).run();
     await memberEvent(db, m.id, 'declined', `Not approved at committee meeting ${f.meeting_date || ''}`.trim(), me(c).id);
-    return c.redirect(withMsg('/committee/members', `${m.name}: recorded as not approved.${m.paid_until ? ' They had paid, so please arrange a refund.' : ''}`));
+    return { ok: true, msg: `${m.name}: recorded as not approved.${m.paid_until ? ' They had paid, so please arrange a refund.' : ''}` };
   }
   if (st === 'reinstate') {
     await db.prepare('UPDATE members SET reinstate_pending = 0 WHERE id = ?').bind(m.id).run();
     await memberEvent(db, m.id, 'reinstated', `Reinstated at committee meeting ${f.meeting_date}${f.note ? `. Terms: ${f.note}` : ''}`, me(c).id);
-    return c.redirect(withMsg('/committee/members', `${m.name} reinstated.`));
+    return { ok: true, msg: `${m.name} reinstated.` };
   }
-  if (!f.nominated_by || !f.seconded_by) return c.redirect(withMsg('/committee/members', 'Please record who nominated and seconded.'));
+  if (!f.nominated_by || !f.seconded_by) return { ok: false, msg: `${m.name}: not recorded. Please record who nominated and seconded.` };
   await db.prepare('UPDATE members SET approved_at = ?, meeting_date = ?, nominated_by = ?, seconded_by = ? WHERE id = ?').bind(f.meeting_date, f.meeting_date, f.nominated_by, f.seconded_by, m.id).run();
   await memberEvent(db, m.id, 'approved', `Approved at committee meeting ${f.meeting_date}; nominated by ${f.nominated_by}, seconded by ${f.seconded_by}`, me(c).id);
   const after = (await getMember(db, m.id))!;
@@ -180,7 +178,15 @@ members.post('/:id/decide', requirePerm('people.manage'), async (c) => {
     const status = after.paid_until ? `Your membership is paid until ${prettyDate(after.paid_until, true)}.` : `Your subscription is ${money(q.amount)} (to ${prettyDate(q.to, true)}).\n\n${howToPay(s, after.member_no)}`;
     await sendTemplate(c.env, s, after.email, 'membership_approved', { name: after.name.split(' ')[0], member_no: after.member_no, status });
   }
-  return c.redirect(withMsg('/committee/members', `${m.name} approved.`));
+  return { ok: true, msg: `${m.name} approved.` };
+}
+
+members.post('/:id/decide', requirePerm('people.manage'), async (c) => {
+  const f = await form(c);
+  const m = await getMember(c.env.DB, Number(c.req.param('id')));
+  if (!m) return c.redirect('/committee/members');
+  const r = await decideMember(c, m, f);
+  return c.redirect(withMsg('/committee/members', r.msg));
 });
 
 // ---------- One member ----------

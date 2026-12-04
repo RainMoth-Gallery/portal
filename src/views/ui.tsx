@@ -106,6 +106,7 @@ const COMMITTEE_NAV: [CommitteeSection, string][] = [
 ];
 /** Tabs under each menu item. */
 const COMMITTEE_TABS: Partial<Record<CommitteeSection, [string, string][]>> = {
+  'To do': [['Waiting', '/committee'], ['Pipelines', '/committee/pipelines'], ['Committee meeting', '/committee/meeting'], ['Month end', '/committee/month-end']],
   Roster: [['Calendar', '/committee/roster'], ['Closures', '/committee/roster/closures'], ['Workshops', '/committee/settings/workshops']],
   People: [['Everyone', '/committee/people'], ['Members', '/committee/members'], ['Friends of the Rain Moth', '/committee/people/friends'], ['Phone list', '/committee/people/phone-list'], ['Tablets', '/committee/people/tablets']],
   'Artists and stock': [['Stock', '/committee/stock'], ['Applications', '/committee/applications'], ['Shop items', '/committee/settings/shop']],
