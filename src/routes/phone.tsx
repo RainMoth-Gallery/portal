@@ -454,8 +454,11 @@ phone.get('/guides/:id', async (c) => {
 });
 
 phone.post('/guides/:id/read', async (c) => {
-  await ackGuide(c.env.DB, Number(c.req.param('id')), c.get('person')!.id);
-  return c.redirect('/guides');
+  const p = c.get('person')!;
+  await ackGuide(c.env.DB, Number(c.req.param('id')), p.id);
+  // More to read: back to the list. Last one done: new volunteers go back to Getting started, everyone else home.
+  if ((await mustReadCount(c.env.DB, p.id)) > 0) return c.redirect('/guides');
+  return c.redirect(withMsg(p.inducted ? '/' : '/getting-started', 'All must-reads done. Thanks.'));
 });
 
 phone.post('/guides/tips-reset', async (c) => {
@@ -491,6 +494,7 @@ phone.get('/getting-started', async (c) => {
         </form>
       ) : null}
       {!done.has('guides') ? <a class="btn" href="/guides">Read the must-read guides</a> : null}
+      <a class="btn btn-dark btn-block" href="/">Go to home</a>
     </PhoneShell>
   ));
 });
