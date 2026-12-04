@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import type { Child } from 'hono/jsx';
 import type { AppEnv } from '../env';
 import { render, msg, withMsg } from '../lib/page';
-import { CommitteeShell, Flash, Pill } from '../views/ui';
+import { CommitteeShell, Flash, Pill, type CommitteeSection } from '../views/ui';
 import { requireSignIn, requirePerm, can } from '../lib/auth';
 import { saveSetting } from '../lib/settings';
 import { DEFAULTS, type Settings, type ShiftDef } from '../lib/defaults';
@@ -28,6 +28,21 @@ const SECTIONS: [string, string][] = [
   ['emails', 'Email wording'], ['alerts', 'Who gets alerts'], ['roles', 'Roles and permissions'], ['privacy', 'Privacy and keeping data'],
   ['google', 'Google Drive and Sheets'], ['website', 'Website feed'], ['history', 'Change history'],
 ];
+/** The Settings menu, in groups. Day-to-day pages (shop items, workshops, change history) live under other menu items instead. */
+const GROUPS: [string, string[]][] = [
+  ['Gallery', ['gallery', 'hours', 'roster', 'visitors']],
+  ['Money and membership', ['money', 'receipts', 'membership', 'item_numbers']],
+  ['Shift routines', ['checklists', 'induction', 'guides']],
+  ['People and access', ['roles', 'alerts', 'privacy', 'emails']],
+  ['Connections', ['google', 'website']],
+];
+/** Settings pages shown under another menu item, with that item's tabs. */
+const ELSEWHERE: Record<string, { active: CommitteeSection; tab: string }> = {
+  shop: { active: 'Artists and stock', tab: 'Shop items' },
+  workshops: { active: 'Roster', tab: 'Workshops' },
+  history: { active: 'Records', tab: 'Change history' },
+};
+
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const ALL_PERMS: [string, string][] = [
   ['roster.self', 'Pick up and swap own shifts'], ['messages', 'Messages'], ['guides', 'Read guides'],
@@ -53,24 +68,37 @@ function sectionPerm(section: string): string {
 
 const Shell = ({ c, section, title, intro, children, save = true }: { c: C; section: string; title: string; intro?: string; children?: Child; save?: boolean }) => {
   const editable = can(c, sectionPerm(section));
+  const body = (
+    <>
+      {intro ? <p class="muted">{intro}</p> : null}
+      <Flash msg={msg(c)} />
+      {!editable ? <div class="notice notice-info">You can see this but not change it.</div> : null}
+      {save ? (
+        <form method="post" enctype="multipart/form-data" class="stack">
+          <fieldset disabled={!editable} style="border:0;padding:0;margin:0" class="stack">{children}</fieldset>
+          {editable ? <div><button class="btn btn-primary">Save changes</button></div> : null}
+        </form>
+      ) : children}
+    </>
+  );
+  const away = ELSEWHERE[section];
+  if (away) return <CommitteeShell active={away.active} tab={away.tab}><h1>{title}</h1>{body}</CommitteeShell>;
+  const name = (k: string) => SECTIONS.find(([x]) => x === k)?.[1] ?? k;
   return (
     <CommitteeShell active="Settings">
       <h1>Settings</h1>
       <div class="cols" style="align-items:flex-start">
         <nav class="settings-nav" aria-label="Settings sections" style="flex:0 1 260px">
-          {SECTIONS.map(([k, n]) => (k === 'money' && !can(c, 'money.view') ? null : <a href={`/committee/settings/${k}`} aria-current={k === section ? 'page' : undefined}>{n}</a>))}
+          {GROUPS.map(([g, keys]) => (
+            <>
+              <p class="group">{g}</p>
+              {keys.map((k) => (k === 'money' && !can(c, 'money.view') ? null : <a href={`/committee/settings/${k}`} aria-current={k === section ? 'page' : undefined}>{name(k)}</a>))}
+            </>
+          ))}
         </nav>
         <section class="box" style="flex:1 1 640px">
           <h2>{title}</h2>
-          {intro ? <p class="muted">{intro}</p> : null}
-          <Flash msg={msg(c)} />
-          {!editable ? <div class="notice notice-info">You can see these settings but not change them.</div> : null}
-          {save ? (
-            <form method="post" enctype="multipart/form-data" class="stack">
-              <fieldset disabled={!editable} style="border:0;padding:0;margin:0" class="stack">{children}</fieldset>
-              {editable ? <div><button class="btn btn-primary">Save changes</button></div> : null}
-            </form>
-          ) : children}
+          {body}
         </section>
       </div>
     </CommitteeShell>
@@ -134,7 +162,7 @@ settingsRoutes.get('/:section', async (c) => {
         </Shell>
       ));
     case 'closures':
-      return c.redirect('/committee/operations#closures');
+      return c.redirect('/committee/roster/closures');
     case 'roster':
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Roster rules">
@@ -395,7 +423,7 @@ settingsRoutes.get('/:section', async (c) => {
     case 'roles': {
       const roles = Object.keys(s.roles);
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Roles and permissions" intro="People can have several roles. Give someone a role on the Volunteers page. Add a role by typing its name in the last column.">
+        <Shell c={c} section={section} title="Roles and permissions" intro="People can have several roles. Give someone a role on their page under People. Add a role by typing its name in the last column.">
           <div class="scroll-x"><table class="data"><thead><tr><th>Permission</th>{roles.map((r) => <th>{r.replace(/_/g, ' ')}</th>)}<th><input name="new_role" placeholder="New role" style="min-width:120px" aria-label="New role name" /></th></tr></thead><tbody>
             {ALL_PERMS.map(([p, label]) => (
               <tr><td>{label}<br /><small class="muted">{p}</small></td>{roles.map((r) => <td><input type="checkbox" name={`${r}__${p}`} value="1" checked={s.roles[r].includes(p)} aria-label={`${r}: ${label}`} /></td>)}<td><input type="checkbox" name={`__new__${p}`} value="1" aria-label={`New role: ${label}`} /></td></tr>
@@ -414,7 +442,7 @@ settingsRoutes.get('/:section', async (c) => {
             <F label="Keep declined applications (months)" name="applications_months" type="number" value={s.privacy.applications_months} />
             <F label="Keep children's workshop details (months)" name="keep_children_details_months" type="number" value={s.workshops.keep_children_details_months} />
           </div>
-          <TA label="Mailing list consent wording" name="mailing_list_note" value={s.privacy.mailing_list_note} rows={3} />
+          <TA label="Friends of the Rain Moth (newsletter list) consent wording" name="mailing_list_note" value={s.privacy.mailing_list_note} rows={3} />
           <h2>Contacts list</h2>
           <p class="muted">Volunteers see the Contacts list on their phone and on the front desk tablet. The committee always sees everything.</p>
           <CB label="Show committee phone numbers and emails to volunteers" name="contacts_committee_details" checked={(s.privacy as any).contacts_committee_details !== false} />

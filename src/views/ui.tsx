@@ -98,24 +98,46 @@ export const PinPad: FC<{ action: string; title: string; sub: string; error?: st
 );
 
 // ---------- Committee ----------
-const COMMITTEE_NAV: [string, string][] = [
-  ['Overview', '/committee'], ['Operations', '/committee/operations'], ['Members', '/committee/members'], ['Stock', '/committee/stock'], ['Applications', '/committee/applications'],
-  ['Registers', '/committee/registers'], ['Volunteers', '/committee/volunteers'], ['Contacts', '/committee/contacts'], ['Settings', '/committee/settings'],
+/** The committee menu: one item per job. */
+export type CommitteeSection = 'To do' | 'Roster' | 'People' | 'Artists and stock' | 'Money' | 'Records' | 'Settings';
+const COMMITTEE_NAV: [CommitteeSection, string][] = [
+  ['To do', '/committee'], ['Roster', '/committee/roster'], ['People', '/committee/people'], ['Artists and stock', '/committee/stock'],
+  ['Money', '/committee/money'], ['Records', '/committee/records'], ['Settings', '/committee/settings'],
 ];
-export const CommitteeShell: FC<{ active: string; children?: Child }> = ({ active, children }) => (
-  <>
-    <header class="site-header">
-      <div class="inner">
-        <a href="/committee" class="row" style="text-decoration:none"><img src="/logo.jpg" alt="Rain Moth Gallery" style="width:48px;height:48px;object-fit:contain" /><span class="eyebrow">Committee</span></a>
-        <nav aria-label="Committee sections">
-          {COMMITTEE_NAV.map(([n, h]) => <a href={h} aria-current={n === active ? 'page' : undefined}>{n}</a>)}
-        </nav>
-        <a class="btn btn-sm" href="/">My volunteer page</a>
-      </div>
-    </header>
-    <main class="page">{children}</main>
-  </>
-);
+/** Tabs under each menu item. */
+const COMMITTEE_TABS: Partial<Record<CommitteeSection, [string, string][]>> = {
+  Roster: [['Calendar', '/committee/roster'], ['Closures', '/committee/roster/closures'], ['Workshops', '/committee/settings/workshops']],
+  People: [['Everyone', '/committee/people'], ['Members', '/committee/members'], ['Friends of the Rain Moth', '/committee/people/friends'], ['Phone list', '/committee/people/phone-list'], ['Tablets', '/committee/people/tablets']],
+  'Artists and stock': [['Stock', '/committee/stock'], ['Applications', '/committee/applications'], ['Shop items', '/committee/settings/shop']],
+  Records: [['Maintenance and incidents', '/committee/records'], ['Reports', '/committee/reports'], ['Registers', '/committee/registers'], ['Register of members', '/committee/members/register'], ['Change history', '/committee/settings/history']],
+};
+export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; children?: Child }> = ({ active, tab, children }) => {
+  const tabs = COMMITTEE_TABS[active];
+  return (
+    <>
+      <header class="site-header">
+        <div class="inner">
+          <a href="/committee" class="row" style="text-decoration:none"><img src="/logo.jpg" alt="Rain Moth Gallery" style="width:48px;height:48px;object-fit:contain" /><span class="eyebrow">Committee</span></a>
+          <nav aria-label="Committee sections">
+            {COMMITTEE_NAV.map(([n, h]) => <a href={h} aria-current={n === active ? 'page' : undefined}>{n}</a>)}
+          </nav>
+          <a class="btn btn-sm" href="/">My volunteer page</a>
+        </div>
+        <div class="subnav">
+          <div class="inner">
+            <nav aria-label={`${active} pages`} class="tabs">{(tabs ?? []).map(([n, h]) => <a href={h} aria-current={n === tab ? 'page' : undefined}>{n}</a>)}</nav>
+            <form method="get" action="/committee/search" class="header-search" role="search">
+              <label class="visually-hidden" for="committee-search">Find a person or item</label>
+              <input id="committee-search" name="q" placeholder="Find a name or number" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" />
+              <button class="btn btn-sm">Find</button>
+            </form>
+          </div>
+        </div>
+      </header>
+      <main class="page">{children}</main>
+    </>
+  );
+};
 
 export const Pill: FC<{ color: 'red' | 'olive' | 'mustard' | 'cream' | 'grey' | 'dark'; children?: Child }> = ({ color, children }) => <span class={`pill pill-${color}`}>{children}</span>;
 

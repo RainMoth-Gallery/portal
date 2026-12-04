@@ -72,6 +72,7 @@ const MIRROR: Record<string, string> = {
   Applications: 'SELECT created_at, call_id, name, email, medium, works_count, price_range, status FROM applications ORDER BY created_at DESC',
   Members: 'SELECT member_no, name, email, phone, address, town, type, applied_at, meeting_date, nominated_by, seconded_by, paid_until, honorary, ended_at, end_kind, end_reason FROM members ORDER BY name',
   'Membership payments': 'SELECT m.member_no, m.name, p.paid_on, p.amount_cents/100.0 AS amount, p.method, p.period_from, p.period_to, p.reference, p.sale_id, p.reversed_at FROM membership_payments p JOIN members m ON m.id = p.member_id ORDER BY p.paid_on DESC',
+  'Friends of the Rain Moth': 'SELECT first_name, email, postcode, source, created_at, unsubscribed_at FROM mailing_list ORDER BY created_at DESC',
   Settings: 'SELECT key, value, updated_at FROM settings',
 };
 

@@ -8,8 +8,16 @@ public website (rainmoth.org, Astro + Pages CMS).
 - **Front desk tablet** (registered by the committee): start/end shift, visitors, sales, collections,
   problems, petty cash, workshops, mailing list. Drop-off, fixing a sale and banking need a committee
   or treasurer PIN.
-- **Committee** (any device once signed in): overview, operations, applications, registers,
-  volunteers, settings.
+- **Committee** (any device once signed in), one menu item per job:
+  - **To do**: everything waiting for someone, each with the button that deals with it, plus the roster and messages.
+  - **Roster**: calendar, closures, workshops.
+  - **People**: everyone in one list (logins and members), one page per person, members, Friends of the Rain Moth
+    (the newsletter list), phone list, gallery tablets.
+  - **Artists and stock**: stock, artist applications, shop items.
+  - **Money**: cash tin, artist payments, takings differences, gift vouchers.
+  - **Records**: maintenance and incidents, VIO and AGM reports, registers, register of members, change history.
+  - **Settings**: set-once things, in groups.
+  - A search box finds people, member numbers and item numbers.
 - **Artists**: their own work, statements and payment details.
 - **Website feed**: rainmoth.org reads hours, closures and open calls; the application form posts here.
 
@@ -126,9 +134,9 @@ connect that account's refresh token and paste the new folder link — nothing i
    npx wrangler d1 execute rainmoth-portal --remote --command \
      "INSERT INTO people (name, email, roles, inducted) VALUES ('Your Name', 'you@example.com', '[\"committee\",\"volunteer\"]', 1)"
    ```
-2. Sign in at volunteers.rainmoth.org with that email. Add everyone else under **Committee › Volunteers**
-   (a welcome email with a sign-in link goes to each). Set each committee member's 4-digit PIN there.
-3. Tablet: **Committee › Volunteers › Set up a new tablet** gives a 6-digit code. On the tablet open
+2. Sign in at volunteers.rainmoth.org with that email. Add everyone else under **Committee › People › Add someone**
+   (a welcome email with a sign-in link goes to each). Set each committee member's 4-digit PIN on their page.
+3. Tablet: **Committee › People › Tablets › Set up a new tablet** gives a 6-digit code. On the tablet open
    `volunteers.rainmoth.org/desk/setup` and enter it. If the tablet is lost, revoke it on the same page.
 
 ### 5. Website (rainmoth.org)

@@ -128,7 +128,7 @@ auth.get('/join/thanks', (c) =>
 auth.post('/committee/devices/code', requirePerm('people.manage'), async (c) => {
   const code = randomDigits(6);
   await c.env.DB.prepare('INSERT INTO device_setup_codes (code_hash, created_by, expires_at) VALUES (?, ?, ?)').bind(await sha256(code), c.get('person')!.id, isoIn(30)).run();
-  return c.redirect('/committee/volunteers?code=' + code);
+  return c.redirect('/committee/people/tablets?code=' + code);
 });
 
 auth.get('/desk/setup', (c) =>

@@ -14,7 +14,8 @@ import { randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
 import { MessageList } from './shared';
 import { ContactsList } from './contacts';
-import { personStatus, STATUS_LABEL, GOOD_STANDING } from '../lib/membership';
+import { personStatus, memberStatus, STATUS_LABEL, GOOD_STANDING } from '../lib/membership';
+import type { Child } from 'hono/jsx';
 
 export const committee = new Hono<AppEnv>();
 committee.use('*', requireSignIn, requirePerm('committee.view'));
@@ -32,169 +33,268 @@ export function toCsv(rows: Record<string, unknown>[]): string {
   return [cols.join(','), ...rows.map((r) => cols.map((k) => csvCell(r[k])).join(','))].join('\n');
 }
 
-// ---------- Overview ----------
-committee.get('/', async (c) => {
+// ---------- Shared queries ----------
+/** Volunteers who started a shift and never ended it (yesterday or earlier, or more than 8 hours ago). */
+async function shiftAlerts(db: D1Database, now: string) {
+  return (await db.prepare(`SELECT l.id, l.date, l.slot, l.started_at, p.name, p.phone FROM shift_logs l JOIN people p ON p.id = l.person_id
+     WHERE l.ended_at IS NULL AND l.marked_safe_by IS NULL AND (l.date < ? OR l.started_at < datetime('now', '-8 hours')) ORDER BY l.date`).bind(now).all<any>()).results ?? [];
+}
+async function artistPayoutsDue(db: D1Database) {
+  return (await db.prepare(`SELECT i.artist_id, a.name, a.email, GROUP_CONCAT(l.id) AS line_ids, GROUP_CONCAT(i.code || ' ' || i.title, '; ') AS items,
+      SUM(l.price_cents * l.qty) AS gross, SUM(ROUND(l.price_cents * l.qty * (100 - COALESCE(i.commission_pct, 0)) / 100.0)) AS owed,
+      (SELECT last4 FROM artist_bank b WHERE b.person_id = i.artist_id) AS last4, (SELECT verified_at FROM artist_bank b WHERE b.person_id = i.artist_id) AS verified
+    FROM sale_lines l JOIN sales s ON s.id = l.sale_id JOIN items i ON i.id = l.item_id JOIN people a ON a.id = i.artist_id
+    WHERE s.status = 'ok' AND i.artist_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)
+    GROUP BY i.artist_id ORDER BY a.name`).all<any>()).results ?? [];
+}
+async function inductionPending(db: D1Database) {
+  return (await db.prepare(`SELECT p.id, p.name, (SELECT COUNT(*) FROM induction_steps i WHERE i.person_id = p.id) AS steps FROM people p WHERE p.active = 1 AND p.inducted = 0 AND p.roles LIKE '%volunteer%' ORDER BY p.name`).all<any>()).results ?? [];
+}
+
+/** Only follow a "back to" address inside the committee pages. */
+export function backOr(f: Record<string, string>, fallback: string): string {
+  const b = f.back ?? '';
+  return b.startsWith('/committee') && !b.startsWith('//') ? b : fallback;
+}
+
+/** The 7-week roster strip (last week, this week and 5 more). */
+async function RosterStrip({ c, weeksAhead = 5 }: { c: C; weeksAhead?: number }) {
   const s = c.get('settings');
   const db = c.env.DB;
   const now = today(s.gallery.timezone);
   await materialiseRegulars(db, s);
   const from = addDays(startOfWeek(now), -7);
-  const to = addDays(from, 7 * 7 - 1);
+  const to = addDays(from, 7 * (weeksAhead + 2) - 1);
   const days = await buildRoster(db, s, from, to);
   const weeks: (typeof days)[] = [];
   for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
-  const monthStart = now.slice(0, 8) + '01';
-  const visitors = (await db.prepare('SELECT COALESCE(SUM(people_count),0) AS n FROM visitor_entries WHERE date >= ?').bind(monthStart).first<{ n: number }>())?.n ?? 0;
-  const salesM = (await db.prepare(`SELECT COALESCE(SUM(total_cents - voucher_cents),0) AS n, COUNT(*) AS k FROM sales WHERE status = 'ok' AND date >= ?`).bind(monthStart).first<{ n: number; k: number }>()) ?? { n: 0, k: 0 };
-  const open14 = days.filter((d) => d.date >= now && d.date <= addDays(now, 13)).flatMap((d) => d.slots).filter((x) => x.open > 0).length;
-  const alerts = (await db.prepare(`SELECT COUNT(*) AS n FROM shift_logs WHERE ended_at IS NULL AND date < ? AND marked_safe_by IS NULL`).bind(now).first<{ n: number }>())?.n ?? 0;
-  const reports = (await db.prepare(`SELECT COUNT(*) AS n FROM reports WHERE status != 'closed' AND status != 'fixed'`).first<{ n: number }>())?.n ?? 0;
-  const apps = (await db.prepare(`SELECT COUNT(*) AS n FROM applications WHERE status = 'new'`).first<{ n: number }>())?.n ?? 0;
-  const payoutsDue = (await db.prepare(`SELECT COUNT(DISTINCT i.artist_id) AS n FROM sale_lines l JOIN sales s ON s.id = l.sale_id JOIN items i ON i.id = l.item_id
-     WHERE s.status = 'ok' AND i.kind = 'artwork' AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)`).first<{ n: number }>())?.n ?? 0;
-  return render(c, 'Committee', (
-    <CommitteeShell active="Overview">
-      <div class="row" style="justify-content:space-between"><h1>Overview</h1><span class="muted">{prettyDate(now, true)}</span></div>
-      <Flash msg={msg(c)} />
-      <div class="cards">
-        <div class={`stat ${open14 ? 'red' : ''}`}><small>Shifts needing someone (next 2 weeks)</small><div class="big-number">{open14}</div></div>
-        <div class="stat"><small>Visitors this month</small><div class="big-number">{visitors}</div></div>
-        <div class="stat"><small>Sales this month</small><div class="big-number">{money(salesM.n)}</div><small>{salesM.k} sales</small></div>
-        <div class={`stat ${alerts || reports ? 'mustard' : ''}`}><small>Needs attention</small><div class="big-number">{alerts + reports + apps + payoutsDue}</div><small>{alerts} shift alerts · {reports} reports · {apps} applications · {payoutsDue} artist payments</small></div>
+  return (
+    <>
+      <div class="roster-strip" id="strip" tabindex={0} role="region" aria-label="Roster, scroll sideways for other weeks">
+        <div class="weeks">
+          {weeks.map((w, wi) => (
+            <div class="week" id={w.some((d) => d.date === startOfWeek(now)) ? 'thisweek' : undefined}>
+              <b class="small">{wi === 0 ? 'Last week · ' : ''}Week of {prettyDate(w[0].date)}</b>
+              {w.map((d) => (
+                <div class={`day ${d.date === now ? 'today' : ''} ${d.closed || !d.slots.length ? 'closed' : ''}`}>
+                  <small><b>{dayName(d.date, true)}</b> {Number(d.date.slice(8))}</small>
+                  {d.closed ? <small class="muted">{d.closureReason ?? 'Closed'}</small> : null}
+                  {!d.closed && !d.slots.length ? <small class="muted">Closed</small> : null}
+                  {!d.closed ? d.slots.map((x) => (
+                    <span class={`chip ${x.open > 0 ? (x.past ? 'missed' : 'open') : ''}`}><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || (x.past ? 'Nobody' : 'Needs someone')}</span></span>
+                  )) : null}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
+      <script dangerouslySetInnerHTML={{ __html: `(function(){var s=document.getElementById('strip'),t=document.getElementById('thisweek');if(s&&t)s.scrollLeft=t.offsetLeft-120-236;})();` }} />
+    </>
+  );
+}
+
+/** One line on the To do page: what's waiting, and the one button that deals with it. */
+const Todo = ({ title, detail, urgent, children }: { title: Child; detail?: Child; urgent?: boolean; children?: Child }) => (
+  <div class={`todo ${urgent ? 'urgent' : ''}`}><div><b>{title}</b>{detail ? <small class="muted">{detail}</small> : null}</div><div class="row">{children}</div></div>
+);
+
+// ---------- To do (committee home) ----------
+committee.get('/', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const tz = s.gallery.timezone;
+  const now = today(tz);
+  await materialiseRegulars(db, s);
+  const days = await buildRoster(db, s, now, addDays(now, 13));
+  const openSlots = days.flatMap((d) => d.slots.map((x) => ({ ...x, date: d.date }))).filter((x) => x.open > 0 && !x.past);
+  const alerts = await shiftAlerts(db, now);
+  const reportsVisible = can(c, 'incidents.view') ? '' : `AND kind != 'incident'`;
+  const reports = (await db.prepare(`SELECT r.id, r.kind, r.description, r.created_at, r.status FROM reports r WHERE status IN ('open', 'booked') ${reportsVisible} ORDER BY r.created_at`).all<any>()).results ?? [];
+  const apps = can(c, 'applications') ? (await db.prepare(`SELECT COUNT(*) AS n FROM applications WHERE status = 'new'`).first<{ n: number }>())?.n ?? 0 : 0;
+  const memberRows = (await db.prepare(`SELECT * FROM members WHERE declined_at IS NULL AND ended_at IS NULL`).all<any>()).results ?? [];
+  const waitingMembers = memberRows.filter((m: any) => ['applied', 'applied_paid', 'reinstate'].includes(memberStatus(m, now, s.membership.grace_months)));
+  const pending = await inductionPending(db);
+  const money_ = can(c, 'money.view');
+  const payouts = money_ ? await artistPayoutsDue(db) : [];
+  const diffs = money_ ? (await db.prepare(`SELECT COUNT(*) AS n FROM shift_logs WHERE ended_at IS NOT NULL AND date >= ? AND (ABS(COALESCE(cash_counted_cents,0) - COALESCE(cash_expected_cents,0)) > 0 OR ABS(COALESCE(eftpos_slip_cents,0) - COALESCE(eftpos_expected_cents,0)) > 0)`).bind(addDays(now, -14)).first<{ n: number }>())?.n ?? 0 : 0;
+  const wwccDue = can(c, 'registers') ? (await db.prepare(`SELECT COUNT(*) AS n FROM wwcc w JOIN people p ON p.id = w.person_id WHERE p.active = 1 AND w.reverify_by IS NOT NULL AND w.reverify_by < ?`).bind(addDays(now, 60)).first<{ n: number }>())?.n ?? 0 : 0;
+  const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + (openSlots.length ? 1 : 0);
+  const here = '/committee';
+  return render(c, 'To do', (
+    <CommitteeShell active="To do">
+      <div class="row" style="justify-content:space-between"><h1>To do</h1><span class="muted">{prettyDate(now, true)}</span></div>
+      <Flash msg={msg(c)} />
+      <section class="box">
+        <h2>Waiting for someone ({total})</h2>
+        {total === 0 ? <p class="muted">Nothing is waiting.</p> : null}
+        <div class="todo-group">
+          {alerts.map((x: any) => (
+            <Todo urgent title={`${x.name} didn't end their shift on ${prettyDate(x.date)}`} detail={`Started ${prettyStamp(x.started_at, tz)}${x.phone ? ` · ${x.phone}` : ''}. Check they're safe.`}>
+              {edit(c) ? <form method="post" action={`/committee/alerts/${x.id}/safe`}><input type="hidden" name="back" value={here} /><button class="btn btn-sm btn-olive">Checked, they're safe</button></form> : null}
+            </Todo>
+          ))}
+          {openSlots.length ? (
+            <Todo urgent={openSlots.some((x) => x.date <= addDays(now, 2))} title={`${openSlots.length} shift${openSlots.length === 1 ? '' : 's'} in the next 2 weeks still need${openSlots.length === 1 ? 's' : ''} someone`}
+              detail={openSlots.slice(0, 4).map((x) => `${prettyDate(x.date)} ${x.label}`).join(' · ') + (openSlots.length > 4 ? ' …' : '')}>
+              <a class="btn btn-sm" href="/roster?all=1">Fill shifts</a>
+            </Todo>
+          ) : null}
+          {waitingMembers.length ? (
+            <Todo title={`${waitingMembers.length} membership application${waitingMembers.length === 1 ? '' : 's'} waiting for a committee decision`} detail={waitingMembers.slice(0, 4).map((m: any) => m.name).join(', ')}>
+              <a class="btn btn-sm" href="/committee/members">Record decisions</a>
+            </Todo>
+          ) : null}
+          {pending.map((p: any) => (
+            <Todo title={`${p.name} hasn't been signed off for solo shifts`} detail={`${p.steps} of ${s.induction.steps.length} induction steps done`}>
+              <a class="btn btn-sm" href={`/committee/people/${p.id}`}>Open</a>
+              {edit(c) ? <form method="post" action={`/committee/volunteers/${p.id}/signoff`}><input type="hidden" name="back" value={here} /><button class="btn btn-sm btn-olive">Sign off</button></form> : null}
+            </Todo>
+          ))}
+          {apps ? <Todo title={`${apps} new artist application${apps === 1 ? '' : 's'}`}><a class="btn btn-sm" href="/committee/applications">Review</a></Todo> : null}
+          {reports.map((r: any) => (
+            <Todo urgent={r.kind === 'incident'} title={`${r.kind === 'incident' ? 'Incident' : r.kind === 'hazard' ? 'Hazard' : 'Repair'}: ${r.description}`} detail={`Reported ${prettyStamp(r.created_at, tz)} · ${r.status === 'booked' ? 'booked in' : 'not dealt with yet'}`}>
+              <a class="btn btn-sm" href={`/committee/records#report-${r.id}`}>Update</a>
+            </Todo>
+          ))}
+          {payouts.length ? <Todo title={`${payouts.length} artist${payouts.length === 1 ? '' : 's'} to pay`} detail={payouts.map((p: any) => `${p.name} ${money(Math.round(p.owed))}`).join(' · ')}><a class="btn btn-sm" href="/committee/money">Pay artists</a></Todo> : null}
+          {diffs ? <Todo title={`${diffs} shift${diffs === 1 ? '' : 's'} in the last 2 weeks with takings that didn't match`}><a class="btn btn-sm" href="/committee/money#differences">Look at them</a></Todo> : null}
+          {wwccDue ? <Todo title={`${wwccDue} Working With Children Check${wwccDue === 1 ? '' : 's'} due within 60 days`}><a class="btn btn-sm" href="/committee/registers">Open registers</a></Todo> : null}
+        </div>
+      </section>
       <section class="box">
         <div class="row" style="justify-content:space-between"><h2>Roster</h2><span class="small muted">Red = still needs someone. Scroll sideways for later weeks.</span></div>
-        <div class="roster-strip" id="strip" tabindex={0} role="region" aria-label="Roster, scroll sideways for other weeks">
-          <div class="weeks">
-            {weeks.map((w, wi) => (
-              <div class="week" id={w.some((d) => d.date === startOfWeek(now)) ? 'thisweek' : undefined}>
-                <b class="small">{wi === 0 ? 'Last week · ' : ''}Week of {prettyDate(w[0].date)}</b>
-                {w.map((d) => (
-                  <div class={`day ${d.date === now ? 'today' : ''} ${d.closed || !d.slots.length ? 'closed' : ''}`}>
-                    <small><b>{dayName(d.date, true)}</b> {Number(d.date.slice(8))}</small>
-                    {d.closed ? <small class="muted">{d.closureReason ?? 'Closed'}</small> : null}
-                    {!d.closed && !d.slots.length ? <small class="muted">Closed</small> : null}
-                    {!d.closed ? d.slots.map((x) => (
-                      <span class={`chip ${x.open > 0 ? (x.past ? 'missed' : 'open') : ''}`}><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || (x.past ? 'Nobody' : 'Needs someone')}</span></span>
-                    )) : null}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){var s=document.getElementById('strip'),t=document.getElementById('thisweek');if(s&&t)s.scrollLeft=t.offsetLeft-120-236;})();` }} />
-        <div class="row"><a class="btn btn-sm" href="/roster?all=1">Open full calendar</a><a class="btn btn-sm" href="/committee/operations#closures">Close a day</a></div>
+        <RosterStrip c={c} />
+        <div class="row"><a class="btn btn-sm" href="/roster?all=1">Fill or change shifts</a><a class="btn btn-sm" href="/committee/roster/closures">Close a day</a></div>
       </section>
-      <div class="cols">
-        <section class="box"><h2>Messages to the committee</h2><MessageList c={c} tab="committee" base="/messages" compact authorId={me(c).id} /></section>
+      <section class="box"><h2>Messages to the committee</h2><MessageList c={c} tab="committee" base="/messages" compact authorId={me(c).id} /></section>
+    </CommitteeShell>
+  ));
+});
+committee.get('/operations', (c) => c.redirect('/committee'));
+
+// ---------- Roster ----------
+committee.get('/roster', async (c) => {
+  const s = c.get('settings');
+  const alerts = await shiftAlerts(c.env.DB, today(s.gallery.timezone));
+  const tz = s.gallery.timezone;
+  return render(c, 'Roster', (
+    <CommitteeShell active="Roster" tab="Calendar">
+      <h1>Roster</h1>
+      <Flash msg={msg(c)} />
+      {alerts.length ? (
         <section class="box">
-          <h2>Quick links</h2>
-          <a class="shift" href="/committee/operations"><span><b>Operations</b><small>Alerts, closures, maintenance, money, induction</small></span><span>›</span></a>
-          <a class="shift" href="/committee/applications"><span><b>Applications</b><small>{apps} new</small></span><span>›</span></a>
-          <a class="shift" href="/committee/registers"><span><b>Registers</b><small>WWCC, keys, child safety</small></span><span>›</span></a>
-          <a class="shift" href="/committee/reports"><span><b>Reports for the VIO and AGM</b><small>Visitors, sales, volunteer hours (CSV)</small></span><span>›</span></a>
+          <h2>Shift alerts</h2>
+          {alerts.map((x: any) => (
+            <Todo urgent title={`${x.name} didn't end their shift on ${prettyDate(x.date)} ${x.slot ?? ''}`} detail={`Started ${prettyStamp(x.started_at, tz)}${x.phone ? ` · ${x.phone}` : ''}`}>
+              {edit(c) ? <form method="post" action={`/committee/alerts/${x.id}/safe`}><input type="hidden" name="back" value="/committee/roster" /><button class="btn btn-sm btn-olive">Checked, they're safe</button></form> : null}
+            </Todo>
+          ))}
         </section>
-      </div>
+      ) : null}
+      <section class="box">
+        <div class="row" style="justify-content:space-between"><h2>Next 6 weeks</h2><span class="small muted">Red = still needs someone. Black = nobody came.</span></div>
+        <RosterStrip c={c} />
+        <div class="row">
+          <a class="btn btn-primary btn-sm" href="/roster?all=1">Fill or change shifts</a>
+          <a class="btn btn-sm" href="/committee/roster/closures">Close a day</a>
+          <a class="btn btn-sm" href="/committee/settings/hours">Opening hours and shifts</a>
+          <a class="btn btn-sm" href="/committee/settings/roster">Roster rules</a>
+        </div>
+      </section>
     </CommitteeShell>
   ));
 });
 
-// ---------- Operations ----------
-committee.get('/operations', async (c) => {
+committee.get('/roster/closures', async (c) => {
+  const s = c.get('settings');
+  const now = today(s.gallery.timezone);
+  const closures = (await c.env.DB.prepare('SELECT * FROM closures WHERE date_to >= ? ORDER BY date_from').bind(now).all<any>()).results ?? [];
+  return render(c, 'Closures', (
+    <CommitteeShell active="Roster" tab="Closures">
+      <h1>Closures</h1>
+      <Flash msg={msg(c)} />
+      <p class="muted">A closure shows on the roster, stops sign-ups for those days, and feeds rainmoth.org's opening hours.</p>
+      {edit(c) ? (
+        <section class="box">
+          <h2>Close today</h2>
+          <form method="post" action="/committee/closures" class="row"><input type="hidden" name="from" value={now} /><input type="hidden" name="to" value={now} /><input type="hidden" name="notify" value="1" /><input type="hidden" name="banner" value="1" />
+            <label class="field grow">Reason<input name="reason" placeholder="e.g. extreme heat" required /></label><button class="btn btn-danger" style="align-self:end">Close today</button></form>
+          <p class="small muted">Emails anyone rostered today and puts a banner on the website.</p>
+        </section>
+      ) : null}
+      <section class="box">
+        <h2>Coming up</h2>
+        {closures.length === 0 ? <p class="muted">No closures booked.</p> : closures.map((x: any) => (
+          <div class="row card"><span class="grow"><b>{x.reason}</b><br /><small>{prettyDate(x.date_from, true)}{x.date_to !== x.date_from ? ` – ${prettyDate(x.date_to, true)}` : ''}{x.show_banner ? ' · banner on website' : ''}</small></span>
+            {edit(c) ? <form method="post" action={`/committee/closures/${x.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form> : null}</div>
+        ))}
+      </section>
+      {edit(c) ? (
+        <section class="box">
+          <h2>Close one or more days</h2>
+          <form method="post" action="/committee/closures" class="stack">
+            <div class="grid3" style="align-items:end">
+              <label class="field">From<input type="date" name="from" required value={now} /></label>
+              <label class="field">To<input type="date" name="to" value={now} /></label>
+              <label class="field">Reason<input name="reason" required placeholder="e.g. Christmas, exhibition change" /></label>
+            </div>
+            <label class="check"><input type="checkbox" name="banner" value="1" checked />Show a banner on the website</label>
+            <label class="check"><input type="checkbox" name="notify" value="1" checked />Email rostered volunteers</label>
+            <div><button class="btn btn-primary">Add closure</button></div>
+          </form>
+        </section>
+      ) : null}
+    </CommitteeShell>
+  ));
+});
+
+// ---------- Money ----------
+committee.get('/money', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
-  const now = today(s.gallery.timezone);
-  const openShifts = (await db.prepare(`SELECT l.id, l.date, l.slot, l.started_at, p.name, p.phone FROM shift_logs l JOIN people p ON p.id = l.person_id
-     WHERE l.ended_at IS NULL AND l.marked_safe_by IS NULL AND (l.date < ? OR l.started_at < datetime('now', '-8 hours')) ORDER BY l.date`).bind(now).all<any>()).results ?? [];
-  const closures = (await db.prepare('SELECT * FROM closures WHERE date_to >= ? ORDER BY date_from').bind(now).all<any>()).results ?? [];
-  const reportsVisible = can(c, 'incidents.view') ? '' : `AND kind != 'incident'`;
-  const reports = (await db.prepare(`SELECT r.*, p.name FROM reports r LEFT JOIN people p ON p.id = r.reported_by WHERE status NOT IN ('closed') ${reportsVisible} ORDER BY r.created_at DESC LIMIT 30`).all<any>()).results ?? [];
-  const pending = (await db.prepare(`SELECT p.id, p.name, (SELECT COUNT(*) FROM induction_steps i WHERE i.person_id = p.id) AS steps FROM people p WHERE p.active = 1 AND p.inducted = 0 AND p.roles LIKE '%volunteer%' ORDER BY p.name`).all<any>()).results ?? [];
+  const tz = s.gallery.timezone;
   const money_ = can(c, 'money.view');
   let payouts: any[] = [], petty: any[] = [], diffs: any[] = [], tin = 0;
   if (money_) {
-    payouts = (await db.prepare(`SELECT i.artist_id, a.name, a.email, GROUP_CONCAT(l.id) AS line_ids, GROUP_CONCAT(i.code || ' ' || i.title, '; ') AS items,
-        SUM(l.price_cents * l.qty) AS gross, SUM(ROUND(l.price_cents * l.qty * (100 - COALESCE(i.commission_pct, 0)) / 100.0)) AS owed,
-        (SELECT last4 FROM artist_bank b WHERE b.person_id = i.artist_id) AS last4, (SELECT verified_at FROM artist_bank b WHERE b.person_id = i.artist_id) AS verified
-      FROM sale_lines l JOIN sales s ON s.id = l.sale_id JOIN items i ON i.id = l.item_id JOIN people a ON a.id = i.artist_id
-      WHERE s.status = 'ok' AND i.artist_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)
-      GROUP BY i.artist_id ORDER BY a.name`).all<any>()).results ?? [];
+    payouts = await artistPayoutsDue(db);
     petty = (await db.prepare(`SELECT m.*, p.name FROM cash_movements m LEFT JOIN people p ON p.id = m.person_id WHERE m.kind IN ('petty','banking','refund','float_adjust') ORDER BY m.at DESC LIMIT 20`).all<any>()).results ?? [];
     diffs = (await db.prepare(`SELECT l.*, p.name FROM shift_logs l JOIN people p ON p.id = l.person_id WHERE l.ended_at IS NOT NULL AND (ABS(COALESCE(cash_counted_cents,0) - COALESCE(cash_expected_cents,0)) > 0 OR ABS(COALESCE(eftpos_slip_cents,0) - COALESCE(eftpos_expected_cents,0)) > 0) ORDER BY l.date DESC LIMIT 10`).all<any>()).results ?? [];
     tin = await tinBalance(db);
   }
   const vouchers = (await db.prepare(`SELECT * FROM vouchers WHERE balance_cents > 0 ORDER BY created_at DESC LIMIT 20`).all<any>()).results ?? [];
-  const tz = s.gallery.timezone;
-  return render(c, 'Operations', (
-    <CommitteeShell active="Operations">
-      <h1>Operations</h1>
+  return render(c, 'Money', (
+    <CommitteeShell active="Money">
+      <div class="row" style="justify-content:space-between"><h1>Money</h1>{money_ ? <a class="btn btn-sm" href="/committee/export/sales.csv">Download sales (CSV)</a> : null}</div>
       <Flash msg={msg(c)} />
-      <section class="box">
-        <h2>Shift alerts</h2>
-        {openShifts.length === 0 ? <p class="muted">No open alerts. Volunteers who haven't ended a shift show here.</p> : openShifts.map((x: any) => (
-          <div class="row card"><span class="grow"><b>{x.name}</b> didn't end their shift on {prettyDate(x.date)} {x.slot ?? ''}<br /><small>Started {prettyStamp(x.started_at, tz)} {x.phone ? `· ${x.phone}` : ''}</small></span>
-            {edit(c) ? <form method="post" action={`/committee/alerts/${x.id}/safe`}><button class="btn btn-sm btn-olive">Checked, they're safe</button></form> : null}</div>
-        ))}
-      </section>
-      <section class="box" id="closures">
-        <h2>Closures</h2>
-        <p class="small muted">Shown on the roster, stops sign-ups, and feeds rainmoth.org's opening hours.</p>
-        {closures.map((x: any) => (
-          <div class="row card"><span class="grow"><b>{x.reason}</b><br /><small>{prettyDate(x.date_from, true)}{x.date_to !== x.date_from ? ` – ${prettyDate(x.date_to, true)}` : ''}{x.show_banner ? ' · banner on website' : ''}</small></span>
-            {edit(c) ? <form method="post" action={`/committee/closures/${x.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form> : null}</div>
-        ))}
-        {edit(c) ? <>
-          <form method="post" action="/committee/closures" class="grid3" style="align-items:end">
-            <label class="field">From<input type="date" name="from" required value={now} /></label>
-            <label class="field">To<input type="date" name="to" value={now} /></label>
-            <label class="field">Reason<input name="reason" required placeholder="e.g. Christmas, heat, exhibition change" /></label>
-            <label class="check"><input type="checkbox" name="banner" value="1" checked />Show a banner on the website</label>
-            <label class="check"><input type="checkbox" name="notify" value="1" checked />Email rostered volunteers</label>
-            <button class="btn btn-primary">Add closure</button>
-          </form>
-          <form method="post" action="/committee/closures" class="row"><input type="hidden" name="from" value={now} /><input type="hidden" name="to" value={now} /><input type="hidden" name="notify" value="1" /><input type="hidden" name="banner" value="1" />
-            <input name="reason" placeholder="Reason (e.g. extreme heat)" required style="max-width:340px" /><button class="btn btn-danger">Close today</button></form>
-        </> : null}
-      </section>
-      <section class="box">
-        <h2>Maintenance and incidents</h2>
-        {reports.length === 0 ? <p class="muted">Nothing reported.</p> : null}
-        <div class="scroll-x"><table class="data"><thead><tr><th>Reported</th><th>Type</th><th>What</th><th>By</th><th>Status</th></tr></thead><tbody>
-          {reports.map((r: any) => (
-            <tr><td>{prettyStamp(r.created_at, tz)}</td><td><Pill color={r.kind === 'repair' ? 'cream' : 'red'}>{r.kind}</Pill></td><td>{r.description}{r.location ? <><br /><small>{r.location}</small></> : null}{r.kind === 'incident' ? <><br /><small>Involved: {r.involved ?? 'not given'} · When: {r.happened_at ?? 'not given'} · First aid: {r.first_aid ? 'yes' : 'no'}</small></> : null}</td><td>{r.name ?? ''}</td>
-              <td>{can(c, 'reports.manage') ? <form method="post" action={`/committee/reports/${r.id}`} class="row" style="gap:6px"><select name="status" aria-label="Status" style="min-width:110px">{['open', 'booked', 'fixed', 'closed'].map((st) => <option selected={st === r.status}>{st}</option>)}</select><input name="note" value={r.status_note ?? ''} placeholder="Note" aria-label="Note" style="min-width:120px" /><button class="btn btn-sm">Save</button></form> : r.status}</td></tr>
-          ))}
-        </tbody></table></div>
-      </section>
-      <section class="box">
-        <h2>Induction</h2>
-        {pending.length === 0 ? <p class="muted">Everyone is signed off.</p> : pending.map((p: any) => (
-          <div class="row card"><span class="grow"><b>{p.name}</b><br /><small>{p.steps} of {s.induction.steps.length} steps done</small></span>
-            {edit(c) ? <form method="post" action={`/committee/volunteers/${p.id}/signoff`}><button class="btn btn-sm btn-olive">Sign off for solo shifts</button></form> : null}</div>
-        ))}
-      </section>
       {money_ ? <>
+        <div class="cards">
+          <div class="stat"><small>Cash tin should hold</small><div class="big-number">{money(tin)}</div></div>
+          <div class={`stat ${payouts.length ? 'mustard' : ''}`}><small>Artists to pay</small><div class="big-number">{payouts.length}</div><small>{money(Math.round(payouts.reduce((t, p) => t + p.owed, 0)))} in total</small></div>
+          <div class={`stat ${diffs.length ? 'mustard' : ''}`}><small>Recent takings differences</small><div class="big-number">{diffs.length}</div></div>
+        </div>
         <section class="box">
-          <div class="row" style="justify-content:space-between"><h2>Money</h2><span>Cash tin should hold <b>{money(tin)}</b></span></div>
-          <h3>Artist payments due</h3>
+          <h2>Artist payments due</h2>
           {payouts.length === 0 ? <p class="muted">Nothing owed.</p> : payouts.map((p: any) => (
             <div class="row card"><span class="grow"><b>{p.name}</b>: {money(Math.round(p.owed))} <small class="muted">(sales {money(p.gross)})</small><br /><small>{p.items}</small><br /><small>{p.last4 ? `Bank account ending ${p.last4}${p.verified ? ' · checked' : ' · NOT checked yet'}` : 'No bank details yet. Ask the artist to add them in their portal'}</small></span>
               {p.last4 && !p.verified && can(c, 'bank.details') ? <form method="post" action={`/committee/bank/${p.artist_id}/verify`}><button class="btn btn-sm">I've confirmed these with the artist</button></form> : null}
               {can(c, 'money.edit') ? <form method="post" action={`/committee/payouts/${p.artist_id}`}><input type="hidden" name="lines" value={p.line_ids} /><input type="hidden" name="amount" value={Math.round(p.owed)} /><button class="btn btn-sm btn-olive">Mark paid and email artist</button></form> : null}</div>
           ))}
-          <h3>Takings differences</h3>
+        </section>
+        <section class="box" id="differences">
+          <h2>Takings differences</h2>
           {diffs.length === 0 ? <p class="muted">None.</p> : diffs.map((d: any) => (
             <div class="card"><b>{prettyDate(d.date)}: {d.name}</b><br /><small>Cash counted {money(d.cash_counted_cents)} vs {money(d.cash_expected_cents)} · EFTPOS slip {money(d.eftpos_slip_cents)} vs {money(d.eftpos_expected_cents)}</small>{d.diff_note ? <p class="small">{d.diff_note}</p> : null}</div>
           ))}
-          <h3>Cash in and out of the tin</h3>
-          <table class="data"><thead><tr><th>When</th><th>What</th><th>Who</th><th>Amount</th><th>Receipt</th></tr></thead><tbody>
-            {petty.map((m: any) => <tr><td>{prettyStamp(m.at, tz)}</td><td>{m.kind}{m.note ? `: ${m.note}` : ''}{m.ref ? ` (${m.ref})` : ''}</td><td>{m.name ?? ''}</td><td>{money(m.amount_cents)}</td><td>{m.receipt_key ? <a href={`/committee/receipt?key=${encodeURIComponent(m.receipt_key)}`}>View</a> : ''}</td></tr>)}
-          </tbody></table>
-          {can(c, 'money.edit') ? <form method="post" action="/committee/cash-adjust" class="row" style="align-items:end"><label class="field">Adjust tin (+ in, − out)<input name="amount" inputmode="decimal" required placeholder="-5.00" /></label><label class="field grow">Reason<input name="note" required /></label><button class="btn">Record adjustment</button></form> : null}
-          <a class="btn btn-sm" href="/committee/export/sales.csv">Export sales CSV</a>
         </section>
-      </> : null}
+        <section class="box">
+          <h2>Cash in and out of the tin</h2>
+          <div class="scroll-x"><table class="data"><thead><tr><th>When</th><th>What</th><th>Who</th><th>Amount</th><th>Receipt</th></tr></thead><tbody>
+            {petty.map((m: any) => <tr><td>{prettyStamp(m.at, tz)}</td><td>{m.kind}{m.note ? `: ${m.note}` : ''}{m.ref ? ` (${m.ref})` : ''}</td><td>{m.name ?? ''}</td><td>{money(m.amount_cents)}</td><td>{m.receipt_key ? <a href={`/committee/receipt?key=${encodeURIComponent(m.receipt_key)}`}>View</a> : ''}</td></tr>)}
+          </tbody></table></div>
+          {can(c, 'money.edit') ? <form method="post" action="/committee/cash-adjust" class="row" style="align-items:end"><label class="field">Adjust tin (+ in, − out)<input name="amount" inputmode="decimal" required placeholder="-5.00" /></label><label class="field grow">Reason<input name="note" required /></label><button class="btn">Record adjustment</button></form> : null}
+        </section>
+      </> : <p class="notice notice-info">Takings, the cash tin and artist payments are only shown to people with money permission.</p>}
       <section class="box">
         <h2>Gift vouchers with a balance</h2>
         {vouchers.length === 0 ? <p class="muted">None.</p> : <table class="data"><thead><tr><th>Number</th><th>Value</th><th>Balance</th><th>Expires</th></tr></thead><tbody>{vouchers.map((v: any) => <tr><td>{v.code}</td><td>{money(v.value_cents)}</td><td>{money(v.balance_cents)}</td><td>{v.expires_on ? prettyDate(v.expires_on) : 'No expiry'}</td></tr>)}</tbody></table>}
@@ -203,15 +303,46 @@ committee.get('/operations', async (c) => {
   ));
 });
 
+// ---------- Records: maintenance and incidents ----------
+committee.get('/records', async (c) => {
+  const s = c.get('settings');
+  const tz = s.gallery.timezone;
+  const show = c.req.query('show') === 'all' ? 'all' : 'open';
+  const reportsVisible = can(c, 'incidents.view') ? '' : `AND kind != 'incident'`;
+  const reports = (await c.env.DB.prepare(`SELECT r.*, p.name FROM reports r LEFT JOIN people p ON p.id = r.reported_by WHERE ${show === 'open' ? `status IN ('open', 'booked')` : '1 = 1'} ${reportsVisible} ORDER BY r.created_at DESC LIMIT 100`).all<any>()).results ?? [];
+  return render(c, 'Maintenance and incidents', (
+    <CommitteeShell active="Records" tab="Maintenance and incidents">
+      <h1>Maintenance and incidents</h1>
+      <Flash msg={msg(c)} />
+      <nav class="filters" aria-label="Show"><a href="/committee/records" aria-current={show === 'open' ? 'page' : undefined}>Still open</a><a href="/committee/records?show=all" aria-current={show === 'all' ? 'page' : undefined}>Everything</a></nav>
+      <p class="small muted">Volunteers report these from the tablet. Open → booked in → fixed → closed.</p>
+      {reports.length === 0 ? <p class="muted">Nothing {show === 'open' ? 'open' : 'reported'}.</p> : reports.map((r: any) => (
+        <section class="box" id={`report-${r.id}`}>
+          <div class="row" style="justify-content:space-between"><span><Pill color={r.kind === 'repair' ? 'cream' : 'red'}>{r.kind}</Pill> <small class="muted">Reported {prettyStamp(r.created_at, tz)}{r.name ? ` by ${r.name}` : ''}</small></span><b>{r.status}</b></div>
+          <p>{r.description}{r.location ? <><br /><small>{r.location}</small></> : null}</p>
+          {r.kind === 'incident' ? <p class="small">Involved: {r.involved ?? 'not given'} · When: {r.happened_at ?? 'not given'} · First aid: {r.first_aid ? 'yes' : 'no'}</p> : null}
+          {can(c, 'reports.manage') ? (
+            <form method="post" action={`/committee/reports/${r.id}`} class="row" style="align-items:end">
+              <label class="field">Status<select name="status" style="min-width:140px">{[['open', 'Open'], ['booked', 'Booked in'], ['fixed', 'Fixed'], ['closed', 'Closed']].map(([v, l]) => <option value={v} selected={v === r.status}>{l}</option>)}</select></label>
+              <label class="field grow">Note<input name="note" value={r.status_note ?? ''} placeholder="e.g. Plumber booked for Tuesday" /></label>
+              <button class="btn btn-sm">Save</button>
+            </form>
+          ) : r.status_note ? <p class="small">{r.status_note}</p> : null}
+        </section>
+      ))}
+    </CommitteeShell>
+  ));
+});
+
 committee.post('/alerts/:id/safe', async (c) => {
   await c.env.DB.prepare(`UPDATE shift_logs SET marked_safe_by = ?, ended_at = COALESCE(ended_at, datetime('now')) WHERE id = ?`).bind(me(c).id, Number(c.req.param('id'))).run();
   await c.env.DB.prepare('UPDATE devices SET current_person_id = NULL WHERE current_person_id = (SELECT person_id FROM shift_logs WHERE id = ?)').bind(Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'alert.safe', entity: 'shift_log', entityId: c.req.param('id') });
-  return c.redirect(withMsg('/committee/operations', 'Marked safe.'));
+  return c.redirect(withMsg(backOr(await form(c), '/committee'), 'Marked safe.'));
 });
 
 committee.post('/closures', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/operations');
+  if (!edit(c)) return c.redirect('/committee/roster/closures');
   const s = c.get('settings');
   const f = await form(c);
   const to = f.to && f.to >= f.from ? f.to : f.from;
@@ -224,20 +355,20 @@ committee.post('/closures', async (c) => {
       await sendEmail(c.env, s, rows.map((r) => r.email), `Gallery closed ${prettyDate(f.from)}${to !== f.from ? ` – ${prettyDate(to)}` : ''}`, `The gallery will be closed: ${f.reason}.\n\nYou don't need to come in for your shift.`);
     }
   }
-  return c.redirect(withMsg('/committee/operations#closures', 'Closure added.'));
+  return c.redirect(withMsg('/committee/roster/closures', 'Closure added.'));
 });
 committee.post('/closures/:id/delete', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/operations');
+  if (!edit(c)) return c.redirect('/committee/roster/closures');
   await c.env.DB.prepare('DELETE FROM closures WHERE id = ?').bind(Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'closure.delete', entity: 'closure', entityId: c.req.param('id') });
-  return c.redirect(withMsg('/committee/operations#closures', 'Closure removed.'));
+  return c.redirect(withMsg('/committee/roster/closures', 'Closure removed.'));
 });
 
 committee.post('/reports/:id', requirePerm('reports.manage'), async (c) => {
   const f = await form(c);
   await c.env.DB.prepare('UPDATE reports SET status = ?, status_note = ? WHERE id = ?').bind(f.status, f.note || null, Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'report.status', entity: 'report', entityId: c.req.param('id'), after: f });
-  return c.redirect(withMsg('/committee/operations', 'Saved.'));
+  return c.redirect(withMsg(`/committee/records#report-${c.req.param('id')}`, 'Saved.'));
 });
 
 committee.post('/payouts/:artist', requirePerm('money.edit'), async (c) => {
@@ -251,24 +382,24 @@ committee.post('/payouts/:artist', requirePerm('money.edit'), async (c) => {
   const items = (await c.env.DB.prepare(`SELECT description FROM sale_lines WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<{ description: string }>()).results ?? [];
   if (a?.email) await sendTemplate(c.env, s, a.email, 'artist_paid', { name: a.name, amount: money(amount), items: items.map((i) => i.description).join(', ') });
   await audit(c.env.DB, { personId: me(c).id, action: 'payout.paid', entity: 'artist', entityId: artistId, after: { amount, ids } });
-  return c.redirect(withMsg('/committee/operations', `Recorded payment of ${money(amount)} to ${a?.name ?? 'artist'}.`));
+  return c.redirect(withMsg('/committee/money', `Recorded payment of ${money(amount)} to ${a?.name ?? 'artist'}.`));
 });
 
 committee.post('/bank/:artist/verify', requirePerm('bank.details'), async (c) => {
   await c.env.DB.prepare(`UPDATE artist_bank SET verified_at = datetime('now'), verified_by = ? WHERE person_id = ?`).bind(me(c).id, Number(c.req.param('artist'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'bank.verify', entity: 'artist', entityId: c.req.param('artist') });
-  return c.redirect(withMsg('/committee/operations', 'Bank details marked as checked.'));
+  return c.redirect(withMsg('/committee/money', 'Bank details marked as checked.'));
 });
 
 committee.post('/cash-adjust', requirePerm('money.edit'), async (c) => {
   const f = await form(c);
   const neg = f.amount.trim().startsWith('-');
   const cents = toCents(f.amount.replace('-', ''));
-  if (!cents || !f.note) return c.redirect('/committee/operations');
+  if (!cents || !f.note) return c.redirect('/committee/money');
   const { addCash } = await import('../lib/cash');
   await addCash(c.env.DB, { kind: 'float_adjust', amount: neg ? -cents : cents, note: f.note, personId: me(c).id });
   await audit(c.env.DB, { personId: me(c).id, action: 'cash.adjust', after: f });
-  return c.redirect(withMsg('/committee/operations', 'Adjustment recorded.'));
+  return c.redirect(withMsg('/committee/money', 'Adjustment recorded.'));
 });
 
 committee.get('/receipt', requirePerm('money.view'), async (c) => {
@@ -302,7 +433,7 @@ committee.get('/stock', async (c) => {
   const items = (await db.prepare(`SELECT i.*, p.name AS artist FROM items i LEFT JOIN people p ON p.id = i.artist_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY i.created_at DESC LIMIT 300`).bind(...binds).all<any>()).results ?? [];
   const manage = can(c, 'stock.manage');
   return render(c, 'Stock', (
-    <CommitteeShell active="Stock">
+    <CommitteeShell active="Artists and stock" tab="Stock">
       <h1>Stock</h1>
       <Flash msg={msg(c)} />
       <form method="get" class="row" style="align-items:end">
@@ -391,8 +522,8 @@ committee.get('/reports', async (c) => {
   const hours = (await db.prepare(`SELECT p.name, COUNT(*) AS shifts, ROUND(SUM((julianday(COALESCE(l.ended_at, l.started_at)) - julianday(l.started_at)) * 24), 1) AS hours FROM shift_logs l JOIN people p ON p.id = l.person_id WHERE l.date BETWEEN ? AND ? AND COALESCE(l.end_kind, '') != 'cancelled' GROUP BY p.id ORDER BY hours DESC`).bind(from, to).all<any>()).results ?? [];
   const total = byOrigin.reduce((t: number, r: any) => t + r.n, 0);
   return render(c, 'Reports', (
-    <CommitteeShell active="Overview">
-      <h1>Reports</h1>
+    <CommitteeShell active="Records" tab="Reports">
+      <h1>Reports for the VIO and AGM</h1>
       <form method="get" class="row" style="align-items:end"><label class="field">From<input type="date" name="from" value={from} /></label><label class="field">To<input type="date" name="to" value={to} /></label><button class="btn">Show</button></form>
       <div class="cols">
         <section class="box"><h2>Visitors: {total}</h2><table class="data"><tbody>{byOrigin.map((r: any) => <tr><td>{r.origin}</td><td>{r.n}</td><td>{total ? Math.round((r.n / total) * 100) : 0}%</td></tr>)}</tbody></table>
@@ -423,7 +554,7 @@ committee.get('/applications', requirePerm('applications'), async (c) => {
   const sel = apps.find((a: any) => String(a.id) === c.req.query('id')) ?? apps[0];
   const tz = c.get('settings').gallery.timezone;
   return render(c, 'Applications', (
-    <CommitteeShell active="Applications">
+    <CommitteeShell active="Artists and stock" tab="Applications">
       <h1>Applications</h1>
       <Flash msg={msg(c)} />
       <section class="box">
@@ -527,7 +658,7 @@ committee.get('/registers', requirePerm('registers'), async (c) => {
   const people = (await db.prepare(`SELECT id, name FROM people WHERE active = 1 ORDER BY name`).all<any>()).results ?? [];
   const concerns = can(c, 'child_safety.view') ? (await db.prepare('SELECT x.*, p.name FROM child_safety_concerns x LEFT JOIN people p ON p.id = x.recorded_by ORDER BY created_at DESC').all<any>()).results ?? [] : null;
   return render(c, 'Registers', (
-    <CommitteeShell active="Registers">
+    <CommitteeShell active="Records" tab="Registers">
       <h1>Registers</h1>
       <Flash msg={msg(c)} />
       <section class="box">
@@ -607,110 +738,36 @@ committee.post('/concerns', async (c) => {
 });
 
 // ---------- Volunteers ----------
-committee.get('/contacts', async (c) => render(c, 'Contacts', (
-  <CommitteeShell active="Contacts">
-    <div class="stack" style="max-width:900px">
-      <h1>Contacts</h1>
-      <p class="muted">The committee and current members. Volunteers see this list on their phone and the front desk; what they see of phone numbers and emails is set in <a href="/committee/settings/privacy">Settings › Privacy</a>. To change someone's details, use Volunteers or Members.</p>
-      <ContactsList c={c} base="/committee/contacts" full />
-    </div>
-  </CommitteeShell>
-)));
-
-committee.get('/volunteers', async (c) => {
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const people = (await db.prepare('SELECT id, name, email, phone, roles, active, inducted, last_seen_at, pin_hash IS NOT NULL AS has_pin FROM people ORDER BY active DESC, name').all<any>()).results ?? [];
-  const devices = (await db.prepare(`SELECT d.*, (SELECT GROUP_CONCAT(p.name, ', ') FROM shift_logs l JOIN people p ON p.id = l.person_id WHERE l.device_id = d.id AND l.ended_at IS NULL) AS person FROM devices d WHERE d.revoked_at IS NULL ORDER BY d.registered_at`).all<any>()).results ?? [];
-  const code = c.req.query('code');
-  const roleNames = Object.keys(s.roles);
-  const memberships = new Map<number, { label: string; good: boolean; id: number | null }>();
-  for (const p of people as any[]) {
-    const r = await personStatus(db, s, { id: p.id, email: p.email });
-    memberships.set(p.id, { label: r.status ? STATUS_LABEL[r.status] : 'Not a member', good: !!r.status && GOOD_STANDING.includes(r.status), id: r.member?.id ?? null });
-  }
-  const manage = can(c, 'people.manage');
-  const tz = s.gallery.timezone;
-  return render(c, 'Volunteers', (
-    <CommitteeShell active="Volunteers">
-      <h1>Volunteers</h1>
-      {c.req.query('who') ? null : <Flash msg={msg(c)} />}
-      {manage ? (
-        <section class="box">
-          <h2>Add someone</h2>
-          <form method="post" action="/committee/volunteers" class="grid3" style="align-items:end">
-            <label class="field">Name<input name="name" required autocorrect="off" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" /></label>
-            <label class="field">Email<input type="email" name="email" required autocorrect="off" autocapitalize="none" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" /></label>
-            <label class="field">Phone<input name="phone" inputmode="tel" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" /></label>
-            <label class="check"><input type="checkbox" name="welcome" value="1" checked />Send welcome email with sign-in link</label>
-            <button class="btn btn-primary">Add</button>
-          </form>
-        </section>
-      ) : null}
-      <section class="box">
-        <h2>Everyone ({people.filter((p: any) => p.active).length} active{people.some((p: any) => !p.active) ? `, ${people.filter((p: any) => !p.active).length} without access` : ''})</h2>
-        <div class="scroll-x"><table class="data"><thead><tr><th>Name</th><th>Roles</th><th>Status</th><th></th></tr></thead><tbody>
-          {people.map((p: any) => {
-            const roles: string[] = JSON.parse(p.roles);
-            return (
-              <tr id={`person-${p.id}`} style={p.active ? '' : 'opacity:.55'}>
-                <td>{c.req.query('who') === String(p.id) && msg(c) ? <div class="notice notice-info small" role="status" style="margin-bottom:6px">{msg(c)}</div> : null}<b>{p.name}</b><br /><small>{p.email ?? 'no email'}{p.phone ? ` · ${p.phone}` : ''}</small><br /><small class="muted">Last seen {p.last_seen_at ? prettyStamp(p.last_seen_at, tz) : 'never'}</small></td>
-                <td>{manage ? (
-                  <div class="stack" style="gap:8px">
-                    <form method="post" action={`/committee/volunteers/${p.id}/roles`} class="row" style="gap:4px 12px;align-items:center">
-                      {roleNames.map((r) => <label class="small row" style="gap:4px"><input type="checkbox" name={`role_${r}`} value="1" checked={roles.includes(r)} />{r.replace(/_/g, ' ')}</label>)}
-                      <button class="btn btn-sm">Save roles</button>
-                    </form>
-                    <form method="post" action={`/committee/volunteers/${p.id}/pin`} class="row" style="gap:6px">
-                      <input type="text" name="pin" inputmode="numeric" maxlength={4} placeholder={p.has_pin ? 'New PIN (4 digits)' : 'Set a 4-digit PIN'} style="max-width:200px;-webkit-text-security:disc" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" data-form-type="other" aria-label={`Tablet PIN for ${p.name}`} />
-                      <button class="btn btn-sm">{p.has_pin ? 'Change PIN' : 'Set PIN'}</button>
-                      {p.has_pin ? <small class="muted">PIN set</small> : null}
-                    </form>
-                  </div>
-                ) : roles.join(', ')}</td>
-                <td class="stack" style="gap:4px;align-items:flex-start">{p.active ? <Pill color="olive">Active</Pill> : <Pill color="grey">No access</Pill>}{p.active ? <small class="muted">{p.inducted ? 'Signed off for solo shifts' : 'Still doing induction'}</small> : null}
-                  {(() => { const mb = memberships.get(p.id)!; return mb.id ? <a class="small" href={`/committee/members/${mb.id}`} style={mb.good ? '' : 'color:var(--red)'}>Member: {mb.label}</a> : <small style="color:var(--red)">Not a member</small>; })()}</td>
-                <td>{manage ? (
-                  <div class="stack" style="gap:6px">
-                    {p.active ? <form method="post" action={`/committee/volunteers/${p.id}/remove`}><button class="btn btn-sm btn-danger">Remove access</button></form> : <form method="post" action={`/committee/volunteers/${p.id}/restore`}><button class="btn btn-sm">Restore</button></form>}
-                    {p.active && p.email ? <form method="post" action={`/committee/volunteers/${p.id}/link`}><button class="btn btn-sm">Email sign-in link</button></form> : null}
-                  </div>
-                ) : null}</td>
-              </tr>
-            );
-          })}
-        </tbody></table></div>
-      </section>
-      <section class="box">
-        <h2>Gallery tablets</h2>
-        {devices.length === 0 ? <p class="muted">No tablet registered yet.</p> : devices.map((d: any) => (
-          <div class="row card"><span class="grow"><b>{d.name}</b><br /><small>Registered {prettyStamp(d.registered_at, tz)} · last used {d.last_used_at ? prettyStamp(d.last_used_at, tz) : 'never'}{d.person ? ` · ${d.person} on shift` : ''}</small></span>
-            {manage ? <form method="post" action={`/committee/devices/${d.id}/revoke`}><button class="btn btn-sm btn-danger">Revoke (lost or replaced)</button></form> : null}</div>
-        ))}
-        {code ? <div class="notice notice-ok">Setup code: <b style="font-size:28px;letter-spacing:.2em">{code}</b><br /><small>On the tablet, open {c.env.BASE_URL}/desk/setup and enter this code. It works once, for 30 minutes.</small></div> : null}
-        {manage ? <form method="post" action="/committee/devices/code"><button class="btn">Set up a new tablet</button></form> : null}
-      </section>
-    </CommitteeShell>
-  ));
-});
+committee.get('/contacts', (c) => c.redirect('/committee/people/phone-list'));
+committee.get('/volunteers', (c) => c.redirect('/committee/people'));
 
 committee.post('/volunteers', requirePerm('people.manage'), async (c) => {
   const s = c.get('settings');
   const f = await form(c);
   const email = f.email.toLowerCase();
-  const exists = await c.env.DB.prepare('SELECT id FROM people WHERE email = ?').bind(email).first();
-  if (exists) return c.redirect(withMsg('/committee/volunteers', 'Someone with that email is already on the list.'));
-  const r = await c.env.DB.prepare(`INSERT INTO people (name, email, phone) VALUES (?, ?, ?)`).bind(f.name, email, f.phone || null).run();
+  const back = backOr(f, '/committee/people');
+  if (!f.name || !email) return c.redirect(withMsg(back, 'A name and email are needed.'));
+  const exists = await c.env.DB.prepare('SELECT id FROM people WHERE email = ?').bind(email).first<{ id: number }>();
+  if (exists) return c.redirect(withMsg(`/committee/people/${exists.id}`, 'Someone with that email already has a portal login. Here they are.'));
+  const roles = Object.keys(s.roles).filter((r) => f[`role_${r}`]);
+  const r = await c.env.DB.prepare(`INSERT INTO people (name, email, phone, roles, inducted) VALUES (?, ?, ?, ?, ?)`)
+    .bind(f.name, email, f.phone || null, JSON.stringify(roles.length ? roles : ['volunteer']), f.skip_induction ? 1 : 0).run();
   const id = Number(r.meta.last_row_id);
-  await audit(c.env.DB, { personId: me(c).id, action: 'person.create', entity: 'person', entityId: id, after: { name: f.name, email } });
+  if (f.skip_induction) await c.env.DB.prepare(`INSERT OR IGNORE INTO induction_steps (person_id, step) VALUES (?, 'signoff')`).bind(id).run();
+  // Link their membership, if they're already a member.
+  const memberId = Number(f.member_id) || null;
+  if (memberId) await c.env.DB.prepare('UPDATE members SET person_id = ? WHERE id = ?').bind(id, memberId).run();
+  else await c.env.DB.prepare('UPDATE members SET person_id = ? WHERE email = ? AND person_id IS NULL').bind(id, email).run();
+  await audit(c.env.DB, { personId: me(c).id, action: 'person.create', entity: 'person', entityId: id, after: { name: f.name, email, roles, skipInduction: !!f.skip_induction } });
+  if (f.skip_induction) await audit(c.env.DB, { personId: me(c).id, action: 'person.signoff', entity: 'person', entityId: id });
   if (f.welcome) {
     const token = await createLoginToken(c.env.DB, id, 60 * 24 * 7);
     await sendTemplate(c.env, s, email, 'welcome', { name: f.name.split(' ')[0], link: `${c.env.BASE_URL}/sign-in/${token}` });
   }
-  return c.redirect(withMsg('/committee/volunteers', `${f.name} added.`));
+  return c.redirect(withMsg(`/committee/people/${id}`, `${f.name} can now use the portal.${f.welcome ? ' Welcome email sent.' : ''}${f.skip_induction ? ' Signed off for solo shifts.' : ''}`));
 });
 
-const backTo = (id: number, m: string) => `/committee/volunteers?who=${id}&msg=${encodeURIComponent(m)}#person-${id}`;
+const backTo = (id: number, m: string) => withMsg(`/committee/people/${id}`, m);
 
 committee.post('/volunteers/:id/roles', requirePerm('people.manage'), async (c) => {
   const s = c.get('settings');
@@ -738,13 +795,13 @@ committee.post('/volunteers/:id/pin', requirePerm('people.manage'), async (c) =>
 
 committee.post('/volunteers/:id/remove', requirePerm('people.manage'), async (c) => {
   const id = Number(c.req.param('id'));
-  if (id === me(c).id) return c.redirect(withMsg('/committee/volunteers', 'You can’t remove yourself.'));
+  if (id === me(c).id) return c.redirect(backTo(id, 'You can’t remove yourself.'));
   await c.env.DB.prepare('UPDATE people SET active = 0 WHERE id = ?').bind(id).run();
   await endAllSessions(c.env.DB, id);
   await c.env.DB.prepare('UPDATE devices SET current_person_id = NULL WHERE current_person_id = ?').bind(id).run();
   await c.env.DB.prepare('UPDATE regular_shifts SET active = 0 WHERE person_id = ?').bind(id).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'person.remove', entity: 'person', entityId: id });
-  return c.redirect(withMsg('/committee/volunteers', 'Access removed. They have been signed out everywhere.'));
+  return c.redirect(backTo(id, 'Access removed. They have been signed out everywhere.'));
 });
 committee.post('/volunteers/:id/restore', requirePerm('people.manage'), async (c) => {
   await c.env.DB.prepare('UPDATE people SET active = 1 WHERE id = ?').bind(Number(c.req.param('id'))).run();
@@ -761,15 +818,16 @@ committee.post('/volunteers/:id/link', requirePerm('people.manage'), async (c) =
   return c.redirect(backTo(Number(c.req.param('id')), 'Sign-in link sent.'));
 });
 committee.post('/volunteers/:id/signoff', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/operations');
+  const f = await form(c);
   const id = Number(c.req.param('id'));
+  if (!edit(c)) return c.redirect(backOr(f, `/committee/people/${id}`));
   await c.env.DB.prepare('UPDATE people SET inducted = 1 WHERE id = ?').bind(id).run();
   await c.env.DB.prepare(`INSERT OR IGNORE INTO induction_steps (person_id, step) VALUES (?, 'signoff')`).bind(id).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'person.signoff', entity: 'person', entityId: id });
-  return c.redirect(withMsg('/committee/operations', 'Signed off for solo shifts.'));
+  return c.redirect(withMsg(backOr(f, `/committee/people/${id}`), 'Signed off for solo shifts.'));
 });
 committee.post('/devices/:id/revoke', requirePerm('people.manage'), async (c) => {
   await c.env.DB.prepare(`UPDATE devices SET revoked_at = datetime('now'), current_person_id = NULL WHERE id = ?`).bind(Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'device.revoke', entity: 'device', entityId: c.req.param('id') });
-  return c.redirect(withMsg('/committee/volunteers', 'Tablet revoked. It can no longer open the desk screens.'));
+  return c.redirect(withMsg('/committee/people/tablets', 'Tablet revoked. It can no longer open the desk screens.'));
 });

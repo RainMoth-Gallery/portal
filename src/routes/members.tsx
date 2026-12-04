@@ -14,6 +14,7 @@ import {
   recordPayment, reversePayment, howToPay,
 } from '../lib/membership';
 import { toCsv } from './committee';
+import { RoleTicks } from './people';
 
 export const members = new Hono<AppEnv>();
 members.use('*', requireSignIn, requirePerm('committee.view'));
@@ -47,7 +48,7 @@ members.get('/', async (c) => {
   });
   const good = withStatus.filter((x) => GOOD_STANDING.includes(x.st)).length;
   return render(c, 'Members', (
-    <CommitteeShell active="Members">
+    <CommitteeShell active="People" tab="Members">
       <div class="row" style="justify-content:space-between"><h1>Members</h1>
         <div class="row"><a class="btn btn-sm" href="/committee/members/register">Register of members</a><a class="btn btn-sm" href="/committee/members/register.csv">Download register (CSV)</a></div></div>
       <Flash msg={msg(c)} />
@@ -103,7 +104,7 @@ members.get('/', async (c) => {
       </section>
 
       {canManage(c) ? (
-        <section class="box">
+        <section class="box" id="add">
           <h2>Add a member</h2>
           <p class="small muted">For paper forms or people joining in person. Members don't need a portal login. If their email matches a volunteer or artist, they're linked automatically.</p>
           <form method="post" action="/committee/members" class="stack">
@@ -197,7 +198,7 @@ members.get('/:id{[0-9]+}', async (c) => {
   const tz = s.gallery.timezone;
   const manage = canManage(c);
   return render(c, m.name, (
-    <CommitteeShell active="Members">
+    <CommitteeShell active="People" tab="Members">
       <a class="btn-link" href="/committee/members">‹ All members</a>
       <div class="row" style="justify-content:space-between"><h1>{m.name} <small class="muted" style="font-size:18px">{m.member_no}</small></h1><Pill color={PILL[st]}>{STATUS_LABEL[st]}</Pill></div>
       <Flash msg={msg(c)} />
@@ -244,6 +245,25 @@ members.get('/:id{[0-9]+}', async (c) => {
           </form>
         </section>
       </div>
+
+      <section class="box" id="access">
+        <h2>Portal access</h2>
+        {m.person_id ? (
+          <div class="row"><span class="grow">Has a portal login.</span><a class="btn btn-sm" href={`/committee/people/${m.person_id}`}>Open their page</a></div>
+        ) : !manage ? <p class="muted">No portal login.</p> : !m.email ? (
+          <p class="muted">No portal login. Add their email under Details first, then you can give them access here.</p>
+        ) : (
+          <form method="post" action="/committee/volunteers" class="stack">
+            <p class="small muted">Members don't need a login. Give one to anyone who will volunteer, sit on the committee or sell work in the gallery.</p>
+            <input type="hidden" name="name" value={m.name} /><input type="hidden" name="email" value={m.email} /><input type="hidden" name="phone" value={m.phone ?? ''} />
+            <input type="hidden" name="member_id" value={m.id} /><input type="hidden" name="back" value={`/committee/members/${m.id}`} />
+            <RoleTicks c={c} />
+            <label class="check"><input type="checkbox" name="skip_induction" value="1" checked />Already an experienced volunteer: skip induction and sign them off for solo shifts</label>
+            <label class="check"><input type="checkbox" name="welcome" value="1" checked />Send a welcome email with a sign-in link to {m.email}</label>
+            <div><button class="btn btn-primary">Give portal access</button></div>
+          </form>
+        )}
+      </section>
 
       {manage ? (
         <section class="box">
@@ -388,7 +408,7 @@ members.get('/register', async (c) => {
   const rows = await registerRows(c);
   const s = c.get('settings');
   return render(c, 'Register of members', (
-    <CommitteeShell active="Members">
+    <CommitteeShell active="Records" tab="Register of members">
       <div class="row no-print"><a class="btn-link" href="/committee/members">‹ Members</a><button class="btn btn-sm" onclick="window.print()">Print</button></div>
       <h1>Register of members: {s.gallery.organisation}</h1>
       <p class="small muted">Rule 10: kept by the committee and available for inspection by any member. As at {prettyDate(today(s.gallery.timezone), true)}.</p>

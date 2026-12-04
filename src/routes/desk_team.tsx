@@ -201,7 +201,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
                 <a class="btn" href="/desk/workshops">Workshops</a>
                 <a class="btn btn-primary" href="/desk/report">Report a problem</a>
                 <a class="btn" href="/desk/petty-cash">Petty cash</a>
-                <a class="btn" href="/desk/mailing-list">Mailing list</a>
+                <a class="btn" href="/desk/mailing-list">Friends of the Rain Moth</a>
               </nav>
             ) : null}
             <Tip id="desk-start" title="Tap Start or Join when you arrive" text="Everyone on shift taps their name, so your hours count. The first person in does the opening checklist; anyone after that just joins." hidden={tipHidden(c, 'desk-start')} back="/desk" />
