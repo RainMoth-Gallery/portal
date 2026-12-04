@@ -23,7 +23,7 @@ type Body = Record<string, string | File | (string | File)[]>;
 
 const SECTIONS: [string, string][] = [
   ['gallery', 'Gallery details'], ['hours', 'Opening hours and shifts'], ['closures', 'Closures'], ['roster', 'Roster rules'],
-  ['money', 'Money'], ['item_numbers', 'Item numbers'], ['shop', 'Shop items'], ['visitors', 'Visitor categories'],
+  ['money', 'Money'], ['receipts', 'Receipts'], ['membership', 'Membership'], ['item_numbers', 'Item numbers'], ['shop', 'Shop items'], ['visitors', 'Visitor categories'],
   ['checklists', 'Opening and closing checklists'], ['guides', 'Guides'], ['induction', 'Induction steps'], ['workshops', 'Workshops'],
   ['emails', 'Email wording'], ['alerts', 'Who gets alerts'], ['roles', 'Roles and permissions'], ['privacy', 'Privacy and keeping data'],
   ['google', 'Google Drive and Sheets'], ['website', 'Website feed'], ['history', 'Change history'],
@@ -48,7 +48,7 @@ const lines = (b: Body, k: string) => str(b, k).split('\n').map((x) => x.trim())
 const list = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
 
 function sectionPerm(section: string): string {
-  return section === 'money' ? 'money.edit' : section === 'roles' ? 'people.manage' : section === 'closures' ? 'roster.manage' : 'settings.edit';
+  return section === 'money' || section === 'receipts' ? 'money.edit' : section === 'roles' ? 'people.manage' : section === 'closures' ? 'roster.manage' : 'settings.edit';
 }
 
 const Shell = ({ c, section, title, intro, children, save = true }: { c: C; section: string; title: string; intro?: string; children?: Child; save?: boolean }) => {
@@ -117,7 +117,7 @@ settingsRoutes.get('/:section', async (c) => {
             const rows: (ShiftDef | null)[] = [...d.shifts, null, null].slice(0, Math.max(d.shifts.length + 1, 2));
             return (
               <div class="card stack">
-                <label class="check"><input type="checkbox" name={`d${di}_open`} value="1" checked={d.open} /><b>{DAY_NAMES[di]}</b> — open</label>
+                <label class="check"><input type="checkbox" name={`d${di}_open`} value="1" checked={d.open} /><b>{DAY_NAMES[di]}</b> open</label>
                 <div class="scroll-x"><table class="data"><thead><tr><th>Shift name</th><th>Starts</th><th>Ends</th><th>Volunteers needed</th></tr></thead><tbody>
                   {rows.map((sh, si) => (
                     <tr>
@@ -141,9 +141,9 @@ settingsRoutes.get('/:section', async (c) => {
           <div class="grid2">
             <F label="Volunteers can sign up this many weeks ahead" name="signup_weeks_ahead" type="number" value={s.roster.signup_weeks_ahead} />
             <F label="Volunteers can drop a shift up to this many days before" name="drop_days_before" type="number" value={s.roster.drop_days_before} hint="After that they ask for a swap." />
-            <F label="Monthly “empty shifts” email — day of month" name="monthly_email_day" type="number" value={s.roster.monthly_email_day} />
-            <F label="Urgent email (day before an empty shift) — hour" name="urgent_email_hour" type="number" value={s.roster.urgent_email_hour} hint="24-hour, e.g. 9 = 9am" />
-            <F label="Reminder email (day before a booked shift) — hour" name="reminder_email_hour" type="number" value={s.roster.reminder_email_hour} />
+            <F label="Monthly “empty shifts” email: day of month" name="monthly_email_day" type="number" value={s.roster.monthly_email_day} />
+            <F label="Urgent email (day before an empty shift): hour" name="urgent_email_hour" type="number" value={s.roster.urgent_email_hour} hint="24-hour, e.g. 9 = 9am" />
+            <F label="Reminder email (day before a booked shift): hour" name="reminder_email_hour" type="number" value={s.roster.reminder_email_hour} />
             <F label="Alert if nobody has started a shift after (minutes)" name="not_opened_minutes" type="number" value={s.roster.not_opened_minutes} />
             <F label="Alert if a volunteer hasn't ended their shift after closing (minutes)" name="lone_volunteer_minutes" type="number" value={s.roster.lone_volunteer_minutes} />
           </div>
@@ -156,7 +156,8 @@ settingsRoutes.get('/:section', async (c) => {
         <Shell c={c} section={section} title="Money" intro="Only the treasurer can change these.">
           <div class="grid2">
             <F label="Cash float (left in the tin)" name="float" value={(s.money.float_cents / 100).toFixed(2)} inputmode="decimal" />
-            <F label="Default gallery commission %" name="default_commission_pct" type="number" value={s.money.default_commission_pct} />
+            <F label="Gallery commission % for artists who are members" name="default_commission_pct" type="number" value={s.money.default_commission_pct} />
+            <F label="Gallery commission % for artists who are not members" name="non_member_commission_pct" type="number" value={s.money.non_member_commission_pct} />
             <F label="Petty cash limit without asking" name="petty" value={(s.money.petty_cash_limit_cents / 100).toFixed(2)} inputmode="decimal" />
             <F label="Email treasurer if the cash count is out by more than" name="diff" value={(s.money.cash_difference_flag_cents / 100).toFixed(2)} inputmode="decimal" />
             <F label="Gift vouchers last (months)" name="voucher_months" type="number" value={s.money.voucher_months} />
@@ -164,6 +165,56 @@ settingsRoutes.get('/:section', async (c) => {
           <p class="small muted">Changing the float here doesn't move cash. If the tin's starting amount changes, record an adjustment under Operations › Money.</p>
         </Shell>
       ));
+    case 'receipts': {
+      const r = { ...DEFAULTS.receipts, ...(s as any).receipts };
+      return render(c, 'Settings', (
+        <Shell c={c} section={section} title="Receipts" intro="What goes on the receipts the desk emails or writes out. Only the treasurer can change these.">
+          <div class="grid2">
+            <F label="ABN" name="abn" value={r.abn} hint="Must be on every receipt" />
+            <F label="Receipt number starts with" name="prefix" value={r.prefix} />
+            <F label="Must give a receipt from (dollars)" name="must_give_from" value={(r.must_give_from_cents / 100).toFixed(2)} inputmode="decimal" hint="Australian Consumer Law: $75" />
+          </div>
+          <CB label="The gallery is registered for GST (receipts over $82.50 become tax invoices showing GST)" name="gst_registered" checked={!!r.gst_registered} />
+          <CB label="The gallery is a Deductible Gift Recipient (donations of money get a tax-deductible gift receipt)" name="dgr" checked={!!r.dgr} />
+          <TA label="Line at the bottom of every receipt" name="footer" value={r.footer} rows={2} />
+          <p class="small muted">Check the receipt wording with the gallery's accountant, especially before turning on GST or DGR.</p>
+        </Shell>
+      ));
+    }
+    case 'membership': {
+      const ms = s.membership;
+      const types = [...ms.types, { id: '', name: '', fee_cents: 0 }];
+      const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      return render(c, 'Settings', (
+        <Shell c={c} section={section} title="Membership" intro="Fees are set by the members at the AGM (rule 9.1). The due date is set by the committee (rule 9.2).">
+          <h3>Membership types and yearly fees</h3>
+          <table class="data"><thead><tr><th>Type</th><th>Fee per year</th></tr></thead><tbody>
+            {types.map((t, i) => (
+              <tr><td><input type="hidden" name={`ty${i}_id`} value={t.id} /><input name={`ty${i}_name`} value={t.name} placeholder="e.g. Family" aria-label="Type name" /></td>
+                <td><input name={`ty${i}_fee`} value={t.id ? (t.fee_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:120px" aria-label="Fee" /></td></tr>
+            ))}
+          </tbody></table>
+          <p class="small muted">Clear a type's name to remove it. Honorary Life Members (rule 6.4) are marked on the member and pay nothing.</p>
+          <h3>Membership year</h3>
+          <div class="grid2">
+            <label class="field">Subscriptions due on the 1st of<select name="year_start_month">{MONTHS.map((m, i) => <option value={i + 1} selected={ms.year_start_month === i + 1}>{m}</option>)}</select>
+              <span class="hint">Changing this (e.g. to July) is automatic: at their next renewal, each member pays only the months needed to reach the new date.</span></label>
+            <F label="Membership ends after this many months unpaid (rule 9.3)" name="grace_months" type="number" value={ms.grace_months} />
+            <F label="Send a renewal reminder this many days before" name="reminder_days_before" type="number" value={ms.reminder_days_before} />
+          </div>
+          <CB label="New members pay the pro rata part of the year (rule 6.2)" name="pro_rata" checked={ms.pro_rata} />
+          <CB label="Round part-year amounts to whole dollars" name="round_to_dollar" checked={ms.round_to_dollar} />
+          <CB label="Volunteers whose membership has lapsed can't pick up new shifts" name="block_lapsed_volunteers" checked={ms.block_lapsed_volunteers} />
+          <p class="small muted">Leave that last one off until everyone's membership has been entered.</p>
+          <h3>Paying by bank transfer</h3>
+          <div class="grid3"><F label="Account name" name="bank_name" value={ms.bank.account_name} /><F label="BSB" name="bank_bsb" value={ms.bank.bsb} inputmode="numeric" /><F label="Account number" name="bank_account" value={ms.bank.account} inputmode="numeric" /></div>
+          <p class="small muted">Shown to members with their member number as the reference. Leave blank to offer paying at the gallery only.</p>
+          <h3>Member numbers</h3>
+          <div class="grid3"><F label="Prefix" name="no_prefix" value={ms.member_no_prefix} /><F label="Digits" name="no_digits" type="number" value={ms.member_no_digits} /><F label="Next number" name="no_next" type="number" value={ms.member_no_next} /></div>
+          <TA label="Note shown on the join form" name="join_note" value={ms.join_note} rows={3} />
+        </Shell>
+      ));
+    }
     case 'item_numbers': {
       const n = s.item_numbers;
       return render(c, 'Settings', (
@@ -210,7 +261,7 @@ settingsRoutes.get('/:section', async (c) => {
           <div class="grid2">
             <TA label="Where are they from?" name="origins" value={s.visitors.origins.join('\n')} />
             <TA label="Why did they come in?" name="reasons" value={s.visitors.reasons.join('\n')} />
-            <TA label="Group sizes (the last one means “or more”)" name="group_sizes" value={s.visitors.group_sizes.join('\n')} rows={6} />
+            <TA label="Group size buttons (a “More” button is added for bigger groups)" name="group_sizes" value={s.visitors.group_sizes.join('\n')} rows={6} />
             <TA label="Visitor information enquiries" name="enquiries" value={s.visitors.enquiries.join('\n')} />
           </div>
         </Shell>
@@ -222,7 +273,7 @@ settingsRoutes.get('/:section', async (c) => {
           {steps.map((st, i) => (
             <div class="card stack">
               <b>Step {i + 1}</b>
-              <div class="grid2"><F label="Title" name={`o${i}_title`} value={st.title} /><label class="field">Asks for<select name={`o${i}_ask`}><option value="">Nothing — just “Done”</option><option value="float" selected={st.ask === 'float'}>Float count</option></select></label></div>
+              <div class="grid2"><F label="Title" name={`o${i}_title`} value={st.title} /><label class="field">Asks for<select name={`o${i}_ask`}><option value="">Nothing, just “Done”</option><option value="float" selected={st.ask === 'float'}>Float count</option></select></label></div>
               <TA label="What to do" name={`o${i}_text`} value={st.text} rows={2} />
               <div class="grid2">
                 <F label="Photo link (optional)" name={`o${i}_photo`} value={st.photo} />
@@ -254,11 +305,11 @@ settingsRoutes.get('/:section', async (c) => {
                 <F label="Title" name="title" value={g?.title ?? ''} required placeholder="How do I…" />
                 <label class="field">Category<select name="category">{s.guides.categories.map((k) => <option selected={g?.category === k}>{k}</option>)}</select></label>
               </div>
-              <label class="field">Google Doc (optional)<select name="doc_id"><option value="">— Write the text below instead —</option>{docs.map((d) => <option value={d.id} selected={g?.doc_id === d.id}>{d.name}</option>)}{g?.doc_id && !docs.some((d) => d.id === g.doc_id) ? <option value={g.doc_id} selected>Linked Doc ({g.doc_id})</option> : null}</select>
-                <span class="hint">{googleConfigured(c.env, s) ? `Docs in the “${s.guides.drive_subfolder}” folder of the portal's Drive folder.` : 'Google Drive is not connected yet — see Google Drive and Sheets.'}</span></label>
+              <label class="field">Google Doc (optional)<select name="doc_id"><option value="">Write the text below instead</option>{docs.map((d) => <option value={d.id} selected={g?.doc_id === d.id}>{d.name}</option>)}{g?.doc_id && !docs.some((d) => d.id === g.doc_id) ? <option value={g.doc_id} selected>Linked Doc ({g.doc_id})</option> : null}</select>
+                <span class="hint">{googleConfigured(c.env, s) ? `Docs in the “${s.guides.drive_subfolder}” folder of the portal's Drive folder.` : 'Google Drive is not connected yet. See Google Drive and Sheets.'}</span></label>
               <TA label="Text" name="body_text" value={g?.body_text ?? ''} rows={10} hint="Blank line = new paragraph. Start a line with “- ” for a bullet, “1. ” for a numbered step, “# ” for a heading." />
-              <CB label="Must read — every volunteer has to confirm they've read it" name="must_read" checked={!!g?.must_read} />
-              {g ? <><CB label="This is an important change — ask everyone to read it again" name="reread" checked={false} /><F label="What's changed (shown at the top)" name="changes_note" value="" /></> : null}
+              <CB label="Must read: every volunteer has to confirm they've read it" name="must_read" checked={!!g?.must_read} />
+              {g ? <><CB label="This is an important change. Ask everyone to read it again" name="reread" checked={false} /><F label="What's changed (shown at the top)" name="changes_note" value="" /></> : null}
               <div class="row"><button class="btn btn-primary">{g ? 'Save guide' : 'Add guide'}</button>{g ? <button class="btn btn-danger" name="delete" value="1">Delete guide</button> : null}</div>
             </form>
           ) : null}
@@ -294,7 +345,7 @@ settingsRoutes.get('/:section', async (c) => {
           </tbody></table>
           {sel ? (
             <div class="card stack">
-              <h3>Bookings — {sel.title}</h3>
+              <h3>Bookings: {sel.title}</h3>
               {bookings.map((b: any) => <div class="row"><span class="grow">{b.name}{b.guardian ? ` (with ${b.guardian})` : ''} · {b.phone ?? ''} {b.paid ? '· paid' : ''}</span><form method="post" action={`/committee/settings/workshops/booking/${b.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form></div>)}
               <form method="post" action={`/committee/settings/workshops/${sel.id}/booking`} class="grid3" style="align-items:end">
                 <F label="Name" name="name" required /><F label="Parent or guardian (children)" name="guardian" /><F label="Phone" name="phone" inputmode="tel" />
@@ -319,13 +370,13 @@ settingsRoutes.get('/:section', async (c) => {
     case 'emails': {
       const keys = Object.keys(DEFAULTS.emails).filter((k) => typeof (DEFAULTS.emails as any)[k] === 'object');
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Email wording" intro="Words in {{double braces}} are filled in automatically — keep them as they are.">
+        <Shell c={c} section={section} title="Email wording" intro="Words in {{double braces}} are filled in automatically. Keep them as they are.">
           <div class="grid3"><F label="From name" name="from_name" value={s.emails.from_name} /><F label="From address" name="from_address" type="email" value={s.emails.from_address} /><F label="Replies go to" name="reply_to" type="email" value={s.emails.reply_to} /></div>
           {keys.map((k) => {
             const t = (s.emails as any)[k] as { subject: string; body: string };
             const vars = [...new Set(((DEFAULTS.emails as any)[k].subject + (DEFAULTS.emails as any)[k].body).match(/\{\{\w+\}\}/g) ?? [])];
             return (
-              <details class="card"><summary><b>{k.replace(/_/g, ' ')}</b> — {t.subject}</summary>
+              <details class="card"><summary><b>{k.replace(/_/g, ' ')}</b>: {t.subject}</summary>
                 <div class="stack" style="margin-top:12px"><F label="Subject" name={`${k}_subject`} value={t.subject} /><TA label="Message" name={`${k}_body`} value={t.body} rows={6} hint={`Available: ${vars.join(' ')}`} /></div>
               </details>
             );
@@ -364,16 +415,20 @@ settingsRoutes.get('/:section', async (c) => {
             <F label="Keep children's workshop details (months)" name="keep_children_details_months" type="number" value={s.workshops.keep_children_details_months} />
           </div>
           <TA label="Mailing list consent wording" name="mailing_list_note" value={s.privacy.mailing_list_note} rows={3} />
+          <h2>Contacts list</h2>
+          <p class="muted">Volunteers see the Contacts list on their phone and on the front desk tablet. The committee always sees everything.</p>
+          <CB label="Show committee phone numbers and emails to volunteers" name="contacts_committee_details" checked={(s.privacy as any).contacts_committee_details !== false} />
+          <CB label="Show members' phone numbers and emails to volunteers (only if members have agreed)" name="contacts_member_details" checked={(s.privacy as any).contacts_member_details === true} />
         </Shell>
       ));
     case 'google': {
       const last = await db.prepare(`SELECT last_synced_at FROM mirror_state WHERE table_name = 'all'`).first<{ last_synced_at: string }>();
       const root = driveRoot(c.env, s);
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Google Drive and Sheets" intro="The portal keeps everything in one Drive folder (never the top of Drive). It copies its data into a spreadsheet there every few minutes so the committee can read it in Sheets. The portal is always the master copy — edits made in the spreadsheet are overwritten.">
+        <Shell c={c} section={section} title="Google Drive and Sheets" intro="The portal keeps everything in one Drive folder (never the top of Drive). It copies its data into a spreadsheet there every few minutes so the committee can read it in Sheets. The portal is always the master copy. Edits made in the spreadsheet are overwritten.">
           <F label="Drive folder link" name="drive_folder" value={s.google.drive_folder_id ? `https://drive.google.com/drive/folders/${s.google.drive_folder_id}` : ''} hint="Open the folder in Google Drive and paste its link here. The Google account connected below must be able to edit it." />
           <div class="panel stack">
-            <div class="row" style="justify-content:space-between"><span>Google account connected</span><b>{c.env.GOOGLE_REFRESH_TOKEN ? 'Yes' : 'No — see the README to connect one'}</b></div>
+            <div class="row" style="justify-content:space-between"><span>Google account connected</span><b>{c.env.GOOGLE_REFRESH_TOKEN ? 'Yes' : 'No. See the README to connect one'}</b></div>
             <div class="row" style="justify-content:space-between"><span>Folder in use</span><b>{root ? (root === s.google.drive_folder_id ? 'From this setting' : 'From server config') : 'None yet'}</b></div>
             <div class="row" style="justify-content:space-between"><span>Last copied to Sheets</span><b>{last ? prettyStamp(last.last_synced_at, tz) : 'Never'}</b></div>
           </div>
@@ -464,7 +519,7 @@ settingsRoutes.post('/:section', async (c) => {
         shifts.sort((a, z) => a.start.localeCompare(z.start));
         return { open: !!str(b, `d${di}_open`) && shifts.length > 0, shifts };
       });
-      if (hours.some((d) => d.shifts.some((x) => x.end <= x.start))) return back('A shift ends before it starts — please check the times.');
+      if (hours.some((d) => d.shifts.some((x) => x.end <= x.start))) return back('A shift ends before it starts. Please check the times.');
       await saveSetting(db, 'hours', hours, pid);
       return back('Saved. The roster and website now use these hours.');
     }
@@ -477,11 +532,49 @@ settingsRoutes.post('/:section', async (c) => {
       return back();
     case 'money':
       await saveSetting(db, 'money', {
-        ...s.money, float_cents: toCents(str(b, 'float')) ?? s.money.float_cents, default_commission_pct: num(b, 'default_commission_pct', 25),
+        ...s.money, float_cents: toCents(str(b, 'float')) ?? s.money.float_cents, default_commission_pct: num(b, 'default_commission_pct', 25), non_member_commission_pct: num(b, 'non_member_commission_pct', s.money.non_member_commission_pct),
         petty_cash_limit_cents: toCents(str(b, 'petty')) ?? s.money.petty_cash_limit_cents, cash_difference_flag_cents: toCents(str(b, 'diff')) ?? s.money.cash_difference_flag_cents,
         voucher_months: num(b, 'voucher_months', 12),
       }, pid);
       return back();
+    case 'receipts': {
+      const r = { ...DEFAULTS.receipts, ...(s as any).receipts };
+      const abn = str(b, 'abn').replace(/\s+/g, '');
+      if (abn && !/^\d{11}$/.test(abn)) return back('An ABN is 11 digits.');
+      await saveSetting(db, 'receipts' as any, { ...r, abn: abn.replace(/(\d{2})(\d{3})(\d{3})(\d{3})/, '$1 $2 $3 $4'), prefix: str(b, 'prefix') || 'R-', must_give_from_cents: toCents(str(b, 'must_give_from')) ?? r.must_give_from_cents, gst_registered: b.gst_registered === '1', dgr: b.dgr === '1', footer: str(b, 'footer') }, pid);
+      return back();
+    }
+    case 'membership': {
+      const types: Settings['membership']['types'] = [];
+      for (let i = 0; i < 20; i++) {
+        if (!(`ty${i}_name` in b)) break;
+        const name = str(b, `ty${i}_name`);
+        if (!name) continue;
+        const id = str(b, `ty${i}_id`) || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `type${i}`;
+        types.push({ id, name, fee_cents: toCents(str(b, `ty${i}_fee`)) ?? 0 });
+      }
+      if (!types.length) return back('Keep at least one membership type.');
+      const removed = s.membership.types.filter((t) => !types.some((x) => x.id === t.id));
+      for (const t of removed) {
+        if (await db.prepare('SELECT 1 FROM members WHERE type = ? AND ended_at IS NULL').bind(t.id).first()) return back(`“${t.name}” still has members. Move them to another type first.`);
+      }
+      const ms = s.membership;
+      const next = Math.max(1, num(b, 'no_next', ms.member_no_next));
+      const prefix = str(b, 'no_prefix') || 'M-';
+      const digits = Math.max(1, Math.min(8, num(b, 'no_digits', 4)));
+      if (await db.prepare('SELECT 1 FROM members WHERE member_no = ?').bind(formatCode(prefix, digits, next)).first()) return back('That next member number is already used. Choose a higher number.');
+      await saveSetting(db, 'membership', {
+        ...ms, types,
+        year_start_month: Math.min(12, Math.max(1, num(b, 'year_start_month', 1))),
+        grace_months: Math.max(0, num(b, 'grace_months', 3)),
+        reminder_days_before: Math.max(0, num(b, 'reminder_days_before', 30)),
+        pro_rata: !!str(b, 'pro_rata'), round_to_dollar: !!str(b, 'round_to_dollar'), block_lapsed_volunteers: !!str(b, 'block_lapsed_volunteers'),
+        bank: { account_name: str(b, 'bank_name'), bsb: str(b, 'bank_bsb'), account: str(b, 'bank_account') },
+        member_no_prefix: prefix, member_no_digits: digits, member_no_next: next,
+        join_note: str(b, 'join_note') || ms.join_note,
+      }, pid);
+      return back();
+    }
     case 'item_numbers': {
       const n = { prefix: str(b, 'prefix'), digits: Math.max(1, Math.min(8, num(b, 'digits', 4))), next: Math.max(1, num(b, 'next', 1)), voucher_prefix: str(b, 'voucher_prefix') || 'GV-', voucher_next: Math.max(1, num(b, 'voucher_next', 1)) };
       const clash = await db.prepare('SELECT code FROM items WHERE code = ?').bind(formatCode(n.prefix, n.digits, n.next)).first();
@@ -613,7 +706,7 @@ settingsRoutes.post('/:section', async (c) => {
       return back();
     }
     case 'privacy':
-      await saveSetting(db, 'privacy', { visitors_months: num(b, 'visitors_months', 84), incidents_months: num(b, 'incidents_months', 84), applications_months: num(b, 'applications_months', 24), mailing_list_note: str(b, 'mailing_list_note') || s.privacy.mailing_list_note }, pid);
+      await saveSetting(db, 'privacy', { visitors_months: num(b, 'visitors_months', 84), incidents_months: num(b, 'incidents_months', 84), applications_months: num(b, 'applications_months', 24), mailing_list_note: str(b, 'mailing_list_note') || s.privacy.mailing_list_note, contacts_committee_details: b.contacts_committee_details === '1', contacts_member_details: b.contacts_member_details === '1' }, pid);
       await saveSetting(db, 'workshops', { ...s.workshops, keep_children_details_months: num(b, 'keep_children_details_months', 6) }, pid);
       return back();
     case 'google': {

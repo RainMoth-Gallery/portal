@@ -23,10 +23,14 @@ describe('money', () => {
   it('formats cents', () => {
     expect(money(123456)).toBe('$1,234.56');
     expect(money(-500)).toBe('-$5.00');
-    expect(money(null)).toBe('—');
+    expect(money(null)).toBe('');
   });
   it('suggests likely notes', () => {
-    expect(likelyTendered(1250)).toEqual([1250, 1500, 2000, 5000, 10000, 20000]);
+    expect(likelyTendered(1250)).toEqual([1250, 1500, 2000, 5000]);
+    expect(likelyTendered(8500)).toEqual([8500, 9000, 10000]);
+    expect(likelyTendered(4700)).toEqual([4700, 5000, 6000, 10000]);
+    expect(likelyTendered(300)).toEqual([300, 500, 1000, 2000]);
+    expect(likelyTendered(15000)).toEqual([15000, 16000, 20000]);
     expect(likelyTendered(5000)[0]).toBe(5000);
   });
   it('works out the artist share', () => {
@@ -107,5 +111,72 @@ describe('misc', () => {
   });
   it('fills email templates', () => {
     expect(fill('Hi {{name}}, {{missing}}!', { name: 'Joan' })).toBe('Hi Joan, !');
+  });
+});
+
+import { quote, periodEnd, periodStart, memberStatus, lapseDate, addMonths, monthsCovered } from '../src/lib/membership';
+
+describe('membership', () => {
+  const s = structuredClone(DEFAULTS);
+  s.membership.types = [{ id: 'ordinary', name: 'Ordinary', fee_cents: 2400 }];
+  const base = { id: 1, member_no: 'M-0001', name: 'A', email: null, phone: null, address: null, town: null, type: 'ordinary', person_id: null, applied_at: '', approved_at: '2026-01-10', meeting_date: null, nominated_by: null, seconded_by: null, declined_at: null, paid_until: null as string | null, honorary: 0, reinstate_pending: 0, ended_at: null, end_kind: null, end_reason: null, notes: null };
+  it('works out membership years', () => {
+    expect(periodEnd('2026-11-21', 1)).toBe('2026-12-31');
+    expect(periodEnd('2026-11-21', 7)).toBe('2027-06-30');
+    expect(periodStart('2026-03-01', 7)).toBe('2025-07-01');
+    expect(addMonths('2026-01-31', 1)).toBe('2026-02-28');
+    expect(monthsCovered('2026-11-21', '2026-12-31')).toBe(2);
+  });
+  it('charges new members pro rata (rule 6.2)', () => {
+    const q = quote(s, { ...base, paid_until: null }, '2026-11-21');
+    expect([q.from, q.to, q.months, q.amount]).toEqual(['2026-11-21', '2026-12-31', 2, 400]);
+  });
+  it('charges a full year on renewal, even when paid late', () => {
+    expect(quote(s, { ...base, paid_until: '2026-12-31' }, '2026-12-10')).toMatchObject({ from: '2027-01-01', to: '2027-12-31', amount: 2400 });
+    expect(quote(s, { ...base, paid_until: '2026-12-31' }, '2027-02-15')).toMatchObject({ from: '2027-01-01', to: '2027-12-31', amount: 2400 });
+  });
+  it('lines everyone up when the year moves to 1 July', () => {
+    const july = structuredClone(s); july.membership.year_start_month = 7;
+    expect(quote(july, { ...base, paid_until: '2026-12-31' }, '2026-12-20')).toMatchObject({ from: '2027-01-01', to: '2027-06-30', months: 6, amount: 1200 });
+    expect(quote(july, { ...base, paid_until: '2027-06-30' }, '2027-06-20')).toMatchObject({ from: '2027-07-01', to: '2028-06-30', amount: 2400 });
+  });
+  it('prices re-joining after lapsing like a new member (no arrears)', () => {
+    expect(quote(s, { ...base, paid_until: '2023-12-31' }, '2026-05-01')).toMatchObject({ from: '2026-05-01', to: '2026-12-31', months: 8, amount: 1600 });
+    // still within the 3 months' grace: a normal renewal of the year that is due
+    expect(quote(s, { ...base, paid_until: '2025-12-31' }, '2026-03-15')).toMatchObject({ from: '2026-01-01', to: '2026-12-31', amount: 2400 });
+  });
+  it('honorary life members pay nothing', () => {
+    expect(quote(s, { ...base, honorary: 1 }, '2026-05-01').amount).toBe(0);
+  });
+  it('follows rule 9.3 for overdue and lapsed', () => {
+    expect(lapseDate('2026-12-31', 3)).toBe('2027-04-01');
+    expect(memberStatus({ ...base, paid_until: '2026-12-31' }, '2026-12-31', 3)).toBe('current');
+    expect(memberStatus({ ...base, paid_until: '2026-12-31' }, '2027-03-31', 3)).toBe('overdue');
+    expect(memberStatus({ ...base, paid_until: '2026-12-31' }, '2027-04-01', 3)).toBe('lapsed');
+    expect(memberStatus({ ...base, approved_at: null }, '2026-05-01', 3)).toBe('applied');
+    expect(memberStatus({ ...base, approved_at: null, paid_until: '2026-12-31' }, '2026-05-01', 3)).toBe('applied_paid');
+  });
+});
+
+import { receiptText, receiptNo } from '../src/lib/receipt';
+describe('receipts', () => {
+  const sale = { id: 42, date: '2026-11-23', total_cents: 9000, method: 'cash', voucher_code: null, voucher_cents: 0, cash_received_cents: 10000, change_cents: 1000 };
+  const lines = [{ description: 'Bowl', price_cents: 8000, qty: 1, kind: 'custom' }, { description: 'Donation', price_cents: 1000, qty: 1, kind: 'donation' }];
+  it('is a plain receipt when not registered for GST, with full date and ABN', () => {
+    const s = { ...DEFAULTS, receipts: { ...DEFAULTS.receipts, abn: '12 345 678 901' } };
+    const t = receiptText(s, sale, lines).rows.join('\n');
+    expect(receiptNo(s, 42)).toBe('R-00042');
+    expect(t).toContain('Receipt R-00042');
+    expect(t).toContain('ABN 12 345 678 901');
+    expect(t).toContain('23 November 2026');
+    expect(t).not.toMatch(/GST|Tax invoice/);
+    expect(t).toContain('Donations are not tax deductible.');
+  });
+  it('becomes a tax invoice over $82.50 only when GST-registered, and a gift receipt when a DGR', () => {
+    const s = { ...DEFAULTS, receipts: { ...DEFAULTS.receipts, gst_registered: true, dgr: true } };
+    const t = receiptText(s, sale, lines).rows.join('\n');
+    expect(t).toContain('Tax invoice R-00042');
+    expect(t).toContain('includes GST of $8.18');
+    expect(t).toContain('is a gift to');
   });
 });

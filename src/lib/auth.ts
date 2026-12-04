@@ -52,6 +52,7 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('person', null);
   c.set('device', null);
   c.set('deskPerson', null);
+  c.set('onShift', []);
   c.set('pinPerson', null);
 
   const sess = getCookie(c, SESSION_COOKIE);
@@ -72,8 +73,9 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
       .first<Device>();
     if (d) {
       c.set('device', d);
-      c.set('deskPerson', await getPerson(db, d.current_person_id));
+      await setTeam(c, db, d.id);
       await db.prepare(`UPDATE devices SET last_used_at = datetime('now') WHERE id = ?`).bind(d.id).run();
+      setDeviceCookie(c, dev); // keep the tablet registered while it is in use
     }
   }
 
@@ -88,7 +90,7 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
       const d = await db.prepare('SELECT id, name, current_person_id FROM devices WHERE revoked_at IS NULL ORDER BY id LIMIT 1').first<Device>();
       if (d) {
         c.set('device', d);
-        c.set('deskPerson', await getPerson(db, d.current_person_id));
+        await setTeam(c, db, d.id);
       }
     }
   }
@@ -103,6 +105,14 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
   await next();
 };
+
+/** Everyone on shift on this tablet = everyone with an open shift record, in arrival order. */
+async function setTeam(c: Context<AppEnv>, db: D1Database, deviceId: number) {
+  const rows = (await db.prepare(`SELECT p.* FROM shift_logs l JOIN people p ON p.id = l.person_id WHERE l.device_id = ? AND l.ended_at IS NULL GROUP BY p.id ORDER BY MIN(l.started_at)`).bind(deviceId).all<PersonRow>()).results ?? [];
+  const team = rows.map(rowToPerson);
+  c.set('onShift', team);
+  c.set('deskPerson', team[team.length - 1] ?? null);
+}
 
 export async function startSession(c: Context<AppEnv>, personId: number) {
   const token = randomToken();
@@ -142,7 +152,7 @@ export async function useLoginToken(db: D1Database, token: string): Promise<numb
 }
 
 export function setDeviceCookie(c: Context<AppEnv>, key: string) {
-  setCookie(c, DEVICE_COOKIE, key, { httpOnly: true, secure: secureCookies(c), sameSite: 'Lax', path: '/', maxAge: 5 * 365 * 86400 });
+  setCookie(c, DEVICE_COOKIE, key, { httpOnly: true, secure: secureCookies(c), sameSite: 'Lax', path: '/', maxAge: 400 * 86400 }); // browsers cap cookies at 400 days; renewed on every visit
 }
 
 export async function setPinCookie(c: Context<AppEnv>, personId: number) {

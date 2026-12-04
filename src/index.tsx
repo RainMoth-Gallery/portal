@@ -10,6 +10,7 @@ import { sales } from './routes/sales';
 import { desk } from './routes/desk';
 import { settingsRoutes } from './routes/settings';
 import { committee } from './routes/committee';
+import { members } from './routes/members';
 import { artist } from './routes/artist';
 import { phone } from './routes/phone';
 import { runJobs } from './lib/jobs';
@@ -22,7 +23,8 @@ app.use('*', secureHeaders({
     scriptSrc: ["'self'", "'unsafe-inline'"],
     styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
     fontSrc: ["'self'", 'https://fonts.gstatic.com'],
-    imgSrc: ["'self'", 'data:', 'https:'],
+    imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+    mediaSrc: ["'self'", 'blob:'],
     formAction: ["'self'"],
     frameAncestors: ["'none'"],
   },
@@ -57,6 +59,7 @@ app.route('/', auth);
 app.route('/desk/sales', sales);
 app.route('/desk', desk);
 app.route('/committee/settings', settingsRoutes);
+app.route('/committee/members', members);
 app.route('/committee', committee);
 app.route('/artist', artist);
 app.route('/', phone); // last: its sign-in check covers everything not matched above

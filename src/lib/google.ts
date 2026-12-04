@@ -59,17 +59,19 @@ export async function findOrCreate(token: string, parentId: string, name: string
 const MIRROR: Record<string, string> = {
   People: 'SELECT id, name, email, phone, roles, active, inducted, created_at FROM people',
   Roster: `SELECT s.date, s.slot, p.name, s.source FROM shift_signups s JOIN people p ON p.id = s.person_id ORDER BY s.date, s.slot`,
-  Shifts: `SELECT l.date, l.slot, p.name, l.started_at, l.ended_at, l.float_counted_cents/100.0 AS float, l.cash_counted_cents/100.0 AS cash_counted,
+  Shifts: `SELECT l.date, l.slot, p.name, l.joined_as, l.started_at, l.ended_at, l.end_kind, (SELECT name FROM people WHERE id = l.ended_by) AS ended_by, l.float_counted_cents/100.0 AS float, l.cash_counted_cents/100.0 AS cash_counted,
              l.cash_expected_cents/100.0 AS cash_expected, l.eftpos_slip_cents/100.0 AS eftpos_slip, l.eftpos_expected_cents/100.0 AS eftpos_expected, l.diff_note
            FROM shift_logs l JOIN people p ON p.id = l.person_id ORDER BY l.date DESC`,
   Visitors: 'SELECT date, at, people_count, origin, reason, enquiry, source FROM visitor_entries ORDER BY at DESC',
-  Sales: 'SELECT id, date, at, total_cents/100.0 AS total, method, status, fix_reason FROM sales ORDER BY at DESC',
+  Sales: 'SELECT id, date, at, total_cents/100.0 AS total, method, on_shift, status, fix_reason FROM sales ORDER BY at DESC',
   'Sale lines': 'SELECT sale_id, description, price_cents/100.0 AS price, qty, red_dot, collect_after, collected_at FROM sale_lines ORDER BY sale_id DESC',
   'Cash tin': 'SELECT at, kind, amount_cents/100.0 AS amount, ref, note FROM cash_movements ORDER BY at DESC',
   Items: 'SELECT code, kind, title, medium, price_cents/100.0 AS price, commission_pct, qty, status FROM items ORDER BY code',
   Messages: 'SELECT created_at, audience, body, done_at FROM messages WHERE deleted_at IS NULL ORDER BY created_at DESC',
   Reports: 'SELECT created_at, kind, description, location, status, status_note FROM reports ORDER BY created_at DESC',
   Applications: 'SELECT created_at, call_id, name, email, medium, works_count, price_range, status FROM applications ORDER BY created_at DESC',
+  Members: 'SELECT member_no, name, email, phone, address, town, type, applied_at, meeting_date, nominated_by, seconded_by, paid_until, honorary, ended_at, end_kind, end_reason FROM members ORDER BY name',
+  'Membership payments': 'SELECT m.member_no, m.name, p.paid_on, p.amount_cents/100.0 AS amount, p.method, p.period_from, p.period_to, p.reference, p.sale_id, p.reversed_at FROM membership_payments p JOIN members m ON m.id = p.member_id ORDER BY p.paid_on DESC',
   Settings: 'SELECT key, value, updated_at FROM settings',
 };
 

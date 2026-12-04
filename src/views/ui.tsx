@@ -52,12 +52,12 @@ export const PhoneShell: FC<{ label: string; back?: string; footer?: Child; chil
 );
 
 // ---------- Tablet ----------
-export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; children?: Child }> = ({ title, right, home = true, children }) => (
+export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; homeHref?: string; children?: Child }> = ({ title, right, home = true, homeHref = '/desk', children }) => (
   <div class="tablet">
     <header class="topbar">
       <div>
         {home ? (
-          <a class="home" href="/desk">‹ Desk home</a>
+          <a class="home btn btn-sm" href={homeHref}><span aria-hidden="true">‹</span> Desk home</a>
         ) : (
           <span class="row"><img src="/logo.jpg" alt="Rain Moth Gallery" style="width:40px;height:40px;object-fit:contain" /><span class="eyebrow">Front desk</span></span>
         )}
@@ -70,7 +70,7 @@ export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; chi
 );
 
 export const Steps: FC<{ total: number; at: number }> = ({ total, at }) => (
-  <div class="steps" style={`grid-template-columns:repeat(${total},minmax(0,1fr))`} aria-label={`Step ${at} of ${total}`}>
+  <div class="steps" style={`grid-template-columns:repeat(${total},minmax(0,1fr))`} role="img" aria-label={`Step ${at} of ${total}`}>
     {Array.from({ length: total }, (_, i) => <span class={i < at ? 'on' : ''} />)}
   </div>
 );
@@ -86,7 +86,7 @@ export const PinPad: FC<{ action: string; title: string; sub: string; error?: st
         <div class="pin-dots" aria-hidden="true">{[0, 1, 2, 3].map((i) => <span data-i={i} />)}</div>
         <div class="pinpad">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Del'].map((k) => (
-            <button type="button" data-k={k} aria-label={k === 'Del' ? 'Delete last digit' : k === 'Clear' ? 'Clear PIN' : `Digit ${k}`}>{k}</button>
+            <button type="button" data-k={k} aria-label={k === 'Del' ? 'Del, delete last digit' : k === 'Clear' ? 'Clear PIN' : k}>{k}</button>
           ))}
         </div>
         <noscript><input name="pin" inputmode="numeric" maxlength={4} placeholder="PIN" /><button class="btn btn-primary">Continue</button></noscript>
@@ -99,8 +99,8 @@ export const PinPad: FC<{ action: string; title: string; sub: string; error?: st
 
 // ---------- Committee ----------
 const COMMITTEE_NAV: [string, string][] = [
-  ['Overview', '/committee'], ['Operations', '/committee/operations'], ['Applications', '/committee/applications'],
-  ['Registers', '/committee/registers'], ['Volunteers', '/committee/volunteers'], ['Settings', '/committee/settings'],
+  ['Overview', '/committee'], ['Operations', '/committee/operations'], ['Members', '/committee/members'], ['Stock', '/committee/stock'], ['Applications', '/committee/applications'],
+  ['Registers', '/committee/registers'], ['Volunteers', '/committee/volunteers'], ['Contacts', '/committee/contacts'], ['Settings', '/committee/settings'],
 ];
 export const CommitteeShell: FC<{ active: string; children?: Child }> = ({ active, children }) => (
   <>
@@ -119,20 +119,28 @@ export const CommitteeShell: FC<{ active: string; children?: Child }> = ({ activ
 
 export const Pill: FC<{ color: 'red' | 'olive' | 'mustard' | 'cream' | 'grey' | 'dark'; children?: Child }> = ({ color, children }) => <span class={`pill pill-${color}`}>{children}</span>;
 
-/** Onboarding tip. "Got it" hides it for this visit; "Don't show again" saves it to the volunteer. */
-export const Tip: FC<{ id: string; title: string; text: string; hidden: boolean; back: string }> = ({ id, title, text, hidden, back }) =>
-  hidden ? null : (
-    <form method="post" action={`/tips/${id}`} class="tip no-print" role="note">
-      <input type="hidden" name="back" value={back} />
+/**
+ * Onboarding tip. "Got it" hides it for this visit; "Don't show again" saves it to the volunteer.
+ * The buttons carry their own destination, so a tip can sit inside another form (pass nested).
+ */
+export const Tip: FC<{ id: string; title: string; text: string; hidden: boolean; back: string; nested?: boolean }> = ({ id, title, text, hidden, back, nested }) => {
+  if (hidden) return null;
+  const action = `/tips/${id}?back=${encodeURIComponent(back)}`;
+  const body = (
+    <>
       <span class="tag">Tip</span>
       <b>{title}</b>
       <p>{text}</p>
       <div class="row">
-        <button class="later" name="mode" value="later">Got it</button>
-        <button class="never" name="mode" value="never">Don't show again</button>
+        <button class="later" name="mode" value="later" formaction={action} formmethod="post" formnovalidate>Got it</button>
+        <button class="never" name="mode" value="never" formaction={action} formmethod="post" formnovalidate>Don't show again</button>
       </div>
-    </form>
+    </>
   );
+  return nested
+    ? <div class="tip no-print" role="note">{body}</div>
+    : <form method="post" action={action} class="tip no-print" role="note">{body}</form>;
+};
 
 export const Choices: FC<{ name: string; options: string[]; cols: number; selected?: string | null; required?: boolean }> = ({ name, options, cols, selected, required }) => (
   <div class="choices" style={`grid-template-columns:repeat(${cols},minmax(0,1fr))`}>
@@ -148,7 +156,7 @@ export const Choices: FC<{ name: string; options: string[]; cols: number; select
 export const MoneyInput: FC<{ name: string; label: string; value?: string; hint?: string; required?: boolean }> = ({ name, label, value, hint, required }) => (
   <label class="field">
     {label}
-    <span class="money"><span>$</span><input name={name} inputmode="decimal" placeholder="0.00" value={value} autocomplete="off" required={required} /></span>
+    <span class="money"><span>$</span><input name={name} inputmode="decimal" value={value} autocomplete="off" required={required} /></span>
     {hint ? <span class="hint">{hint}</span> : null}
   </label>
 );
@@ -163,3 +171,82 @@ export const Done: FC<{ title: string; text: string; children?: Child }> = ({ ti
     </div>
   </div>
 );
+
+/**
+ * Photo of a receipt (or anything else). "Take a photo" uses the device camera:
+ * a live camera view opens in the page (front camera first, because the desk tablet is mounted on a stand).
+ * "Choose a saved photo" picks an existing picture. A preview shows what will be saved.
+ */
+export const PhotoInput: FC<{ name: string; label: string; required?: boolean }> = ({ name, label, required }) => {
+  const id = `photo-${name}`;
+  return (
+    <div class="photo-input stack" data-photo>
+      <span class="field-label" id={`${id}-label`}>{label}</span>
+      <input type="file" id={id} name={name} accept="image/*" capture="user" required={required} class="visually-hidden" aria-labelledby={`${id}-label`} />
+      <div class="photo-buttons row">
+        <button type="button" class="btn btn-primary btn-big" data-act="camera"><span aria-hidden="true">📷︎</span> Take a photo</button>
+        <label for={id} class="btn btn-big">Choose a saved photo</label>
+      </div>
+      <div class="photo-camera stack" hidden>
+        <video playsinline autoplay muted aria-label="Camera view" />
+        <p class="center">Hold the receipt up to the camera, flat and filling the box.</p>
+        <div class="row"><button type="button" class="btn btn-primary btn-big grow" data-act="snap">Take picture</button><button type="button" class="btn btn-big" data-act="switch" hidden>Switch camera</button><button type="button" class="btn btn-big" data-act="cancel">Cancel</button></div>
+      </div>
+      <div class="photo-preview row" hidden>
+        <img alt="The photo that will be saved" />
+        <div class="stack"><b>Photo added ✓</b><button type="button" class="btn" data-act="retake">Take it again</button></div>
+      </div>
+      <p class="notice notice-warn photo-error" role="alert" hidden />
+    </div>
+  );
+};
+
+/** Script for PhotoInput — include once on any page that uses it. */
+export const PhotoScript: FC = () => raw(`<script>(function(){
+// The desk tablet is mounted on a stand, so the FRONT (screen-side) camera is used by default.
+// "Switch camera" cycles through the cameras; the choice is remembered on this device.
+var KEY='rm-photo-camera';
+function remembered(){try{return localStorage.getItem(KEY)}catch(e){return null}}
+function remember(id){try{localStorage.setItem(KEY,id)}catch(e){}}
+document.querySelectorAll('[data-photo]').forEach(function(w){
+  var input=w.querySelector('input[type=file]'),cam=w.querySelector('.photo-camera'),video=w.querySelector('video'),sw=w.querySelector('[data-act=switch]'),
+      prev=w.querySelector('.photo-preview'),img=prev.querySelector('img'),btns=w.querySelector('.photo-buttons'),err=w.querySelector('.photo-error'),stream=null,cams=[],current=null;
+  function stop(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
+  function close(){stop();cam.hidden=true}
+  function show(file){if(!file){prev.hidden=true;btns.hidden=false;return}img.src=URL.createObjectURL(file);prev.hidden=false;btns.hidden=true;err.hidden=true}
+  function fail(m){err.textContent=m;err.hidden=false}
+  function open(deviceId){
+    stop();
+    var v=deviceId?{deviceId:{exact:deviceId}}:{facingMode:{ideal:'user'}};v.width={ideal:1920};
+    return navigator.mediaDevices.getUserMedia({video:v,audio:false}).then(function(s){
+      stream=s;video.srcObject=s;cam.hidden=false;btns.hidden=true;err.hidden=true;
+      var t=s.getVideoTracks()[0];current=t&&t.getSettings?t.getSettings().deviceId:null;
+      return navigator.mediaDevices.enumerateDevices().then(function(d){
+        cams=d.filter(function(x){return x.kind==='videoinput'});
+        sw.hidden=cams.length<2;
+        // First time: if the browser ignored "front", pick the camera labelled Front.
+        if(!deviceId&&!remembered()){var f=cams.find(function(x){return /front|user|facetime/i.test(x.label)});if(f&&f.deviceId!==current)return open(f.deviceId)}
+      });
+    });
+  }
+  input.addEventListener('change',function(){show(input.files&&input.files[0])});
+  w.addEventListener('click',function(e){var b=e.target.closest('[data-act]');if(!b)return;var a=b.dataset.act;
+    if(a==='camera'){
+      if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){input.click();return}
+      open(remembered()).catch(function(){return open(null)}).catch(function(){fail('The camera could not be opened. Allow the camera when the tablet asks, or use “Choose a saved photo”.')});
+    }
+    if(a==='switch'&&cams.length>1){
+      var i=cams.findIndex(function(x){return x.deviceId===current}),next=cams[(i+1)%cams.length];
+      remember(next.deviceId);open(next.deviceId).catch(function(){fail('That camera could not be opened.')});
+    }
+    if(a==='snap'){
+      var W=video.videoWidth,H=video.videoHeight;if(!W)return;
+      var k=Math.min(1,1600/Math.max(W,H)),cv=document.createElement('canvas');
+      cv.width=Math.round(W*k);cv.height=Math.round(H*k);cv.getContext('2d').drawImage(video,0,0,cv.width,cv.height);
+      cv.toBlob(function(bl){var f=new File([bl],'receipt.jpg',{type:'image/jpeg'}),dt=new DataTransfer();dt.items.add(f);input.files=dt.files;close();show(f)},'image/jpeg',0.85);
+    }
+    if(a==='cancel'){close();btns.hidden=false}
+    if(a==='retake'){input.value='';show(null)}
+  });
+  window.addEventListener('pagehide',stop);
+});})();</script>`);

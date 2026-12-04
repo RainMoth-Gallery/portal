@@ -13,8 +13,6 @@ INSERT INTO people (id, name, email, phone, roles, inducted) VALUES
 -- The demo tablet (its real key is unknown, so it only works through demo mode)
 INSERT INTO devices (id, name, key_hash, registered_by) VALUES (1, 'Front desk tablet (demo)', 'demo-not-a-real-key', 1);
 
--- Cash tin starts with the float
-INSERT INTO cash_movements (kind, amount_cents, note, person_id) VALUES ('float_adjust', 15000, 'Opening float', 1);
 
 -- Roster: some shifts filled, some open
 INSERT INTO shift_signups (date, slot, person_id, source) VALUES
@@ -66,3 +64,12 @@ INSERT INTO workshop_bookings (workshop_id, name, phone, paid) VALUES (1, 'Anne 
 INSERT INTO keys_register (label, opens, holder_id, issued_on, signed, status) VALUES ('K-01', 'Front door', 1, date('now', '-200 day'), 1, 'issued'), ('K-02', 'Front door', 2, date('now', '-90 day'), 1, 'issued'), ('K-03', 'Back door and store room', NULL, NULL, 0, 'safe');
 INSERT INTO wwcc (person_id, check_number, verified_on, reverify_by, verified_by) VALUES (1, '1234567', date('now', '-300 day'), date('now', '+40 day'), 1);
 INSERT INTO induction_steps (person_id, step) VALUES (5, 'details');
+
+-- Membership (demo)
+INSERT INTO members (member_no, name, email, phone, town, type, person_id, approved_at, meeting_date, nominated_by, seconded_by, paid_until, honorary) VALUES
+ ('M-0001', 'Tony Demo', 'tony@example.com', '0400 000 001', 'Waikerie', 'ordinary', 1, '2024-02-10', '2024-02-10', 'Margaret Hill', 'Joan Barker', date('now', 'start of year', '+1 year', '-1 day'), 0),
+ ('M-0002', 'Margaret Hill', 'margaret@example.com', NULL, 'Waikerie', 'ordinary', 2, '2015-03-01', '2015-03-01', NULL, NULL, NULL, 1),
+ ('M-0003', 'Joan Barker', 'joan@example.com', NULL, 'Ramco', 'concession', 3, '2020-05-01', '2020-05-01', 'Margaret Hill', 'Tony Demo', date('now', 'start of year', '-1 day'), 0),
+ ('M-0004', 'Dave Kowalski', 'dave@example.com', NULL, 'Waikerie', 'ordinary', 7, '2023-01-15', '2023-01-15', 'Tony Demo', 'Joan Barker', date('now', 'start of year', '+1 year', '-1 day'), 0),
+ ('M-0005', 'Rosa Lee', 'rosa@example.com', NULL, 'Barmera', 'ordinary', NULL, NULL, NULL, NULL, NULL, NULL, 0);
+INSERT INTO settings (key, value) VALUES ('membership', '{"member_no_next":6}') ON CONFLICT(key) DO UPDATE SET value = json_set(value, '$.member_no_next', 6);

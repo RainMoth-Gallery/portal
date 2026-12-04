@@ -8,6 +8,7 @@ import { buildRoster, materialiseRegulars, shiftsForDate } from './roster';
 import { sendTemplate, sendEmail, recipientsFor } from './email';
 import { mirrorToSheets, googleConfigured } from './google';
 import { money } from './money';
+import { type MemberRow, memberStatus, quote, lapseDate, howToPay, memberEvent } from './membership';
 
 async function once(db: D1Database, key: string): Promise<boolean> {
   const r = await db.prepare('INSERT OR IGNORE INTO alerts_sent (key) VALUES (?)').bind(key).run();
@@ -123,7 +124,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
   if (weekday(n.date) === 1 && n.hour >= 8 && (await once(db, `digest:${n.date}`))) {
     const from = addDays(n.date, -7);
     const v = (await db.prepare('SELECT COALESCE(SUM(people_count),0) AS n FROM visitor_entries WHERE date >= ? AND date < ?').bind(from, n.date).first<{ n: number }>())?.n ?? 0;
-    const sales = (await db.prepare(`SELECT COALESCE(SUM(total_cents),0) AS n, COUNT(*) AS k FROM sales WHERE status = 'ok' AND date >= ? AND date < ?`).bind(from, n.date).first<{ n: number; k: number }>()) ?? { n: 0, k: 0 };
+    const sales = (await db.prepare(`SELECT COALESCE(SUM(total_cents - voucher_cents),0) AS n, COUNT(*) AS k FROM sales WHERE status = 'ok' AND date >= ? AND date < ?`).bind(from, n.date).first<{ n: number; k: number }>()) ?? { n: 0, k: 0 };
     const days = await buildRoster(db, s, n.date, addDays(n.date, 13));
     const empty = days.flatMap((d) => d.slots).filter((x) => x.open > 0);
     const reports = (await db.prepare(`SELECT kind, description FROM reports WHERE created_at >= datetime('now', '-7 days')`).all<{ kind: string; description: string }>()).results ?? [];
@@ -133,10 +134,39 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
       empty.length ? `Shifts still needing someone in the next 2 weeks (${empty.length}):\n${empty.map((x) => `• ${prettyDate(x.date)} ${prettyTime(x.start)}`).join('\n')}` : 'Every shift in the next 2 weeks is covered.',
       reports.length ? `Reported this week:\n${reports.map((r) => `• ${r.kind}: ${r.description.slice(0, 80)}`).join('\n')}` : '',
       apps ? `${apps} artist application(s) waiting for review.` : '',
+      await (async () => {
+        const waiting = (await db.prepare(`SELECT COUNT(*) AS n FROM members WHERE ended_at IS NULL AND declined_at IS NULL AND (approved_at IS NULL OR reinstate_pending = 1)`).first<{ n: number }>())?.n ?? 0;
+        return waiting ? `${waiting} membership application(s) waiting for the committee.` : '';
+      })(),
       `Committee page: ${link('/committee')}`,
     ].filter(Boolean).join('\n\n');
     await sendTemplate(env, s, await recipientsFor(db, ['committee']), 'weekly_digest', { digest });
     log.push('digest');
+  }
+
+  // Membership: renewal reminders, overdue reminders, and recording when someone stops being a member (rule 9.3)
+  if (n.hour >= 9 && (await once(db, `membership:${n.date}`))) {
+    const ms = s.membership;
+    const rows = (await db.prepare('SELECT * FROM members WHERE approved_at IS NOT NULL AND ended_at IS NULL AND declined_at IS NULL AND honorary = 0 AND paid_until IS NOT NULL').all<MemberRow>()).results ?? [];
+    let due = 0, overdue = 0, lapsed = 0;
+    for (const m of rows) {
+      const st = memberStatus(m, n.date, ms.grace_months);
+      const q = quote(s, m, n.date);
+      const vars = { name: m.name.split(' ')[0], member_no: m.member_no, until: prettyDate(m.paid_until!, true), amount: money(q.amount), how_to_pay: howToPay(s, m.member_no), grace: ms.grace_months, lapse_on: prettyDate(lapseDate(m.paid_until!, ms.grace_months), true) };
+      if (st === 'current' && m.paid_until! <= addDays(n.date, ms.reminder_days_before) && m.email && (await once(db, `mdue:${m.id}:${m.paid_until}`))) {
+        await sendTemplate(env, s, m.email, 'membership_due', vars);
+        due++;
+      }
+      if (st === 'overdue' && m.email && (await once(db, `moverdue:${m.id}:${m.paid_until}:${n.date.slice(0, 7)}`))) {
+        await sendTemplate(env, s, m.email, 'membership_overdue', vars);
+        overdue++;
+      }
+      if (st === 'lapsed' && (await once(db, `mlapsed:${m.id}:${m.paid_until}`))) {
+        await memberEvent(db, m.id, 'lapsed', `Unpaid for more than ${ms.grace_months} months after ${prettyDate(addDays(m.paid_until!, 1), true)}, no longer a member (rule 9.3)`, null);
+        lapsed++;
+      }
+    }
+    if (due || overdue || lapsed) log.push(`membership due ${due} overdue ${overdue} lapsed ${lapsed}`);
   }
 
   // Nightly privacy clean-up

@@ -1,311 +1,31 @@
 /** @jsxImportSource hono/jsx */
 import { Hono, type Context } from 'hono';
+import { raw } from 'hono/html';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { TabletShell, Flash, Tip, Steps, PinPad, Choices, MoneyInput, Done, Pill } from '../views/ui';
+import { TabletShell, Flash, Tip, Steps, PinPad, Choices, MoneyInput, Done, Pill, PhotoInput, PhotoScript } from '../views/ui';
 import { requireDevice, getPerson, setPinCookie, clearPinCookie, can } from '../lib/auth';
 import { verifyPin, hashPin } from '../lib/crypto';
 import { buildRoster, currentSlot, shiftsForDate } from '../lib/roster';
 import { today, nowParts, prettyDate, prettyTime, prettyStamp, isoIn, addDays } from '../lib/time';
 import { toCents, money } from '../lib/money';
-import { tinBalance, addCash, eftposSince, cashSalesSince } from '../lib/cash';
+import { tinBalance, addCash, eftposSince, cashSalesSince, recordCount, tinHasHistory } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { sendTemplate, recipientsFor } from '../lib/email';
 import { nextNumber } from '../lib/numbers';
 import { tipHidden } from './auth';
-import { MessageList, postMessage, editMessage, deleteMessage, markDone, unreadMessages, mustReadCount } from './shared';
+import { commissionFor, reversePayment } from '../lib/membership';
+import { teamRoutes, teamLabel, requireShift } from './desk_team';
 
 export const desk = new Hono<AppEnv>();
 desk.use('*', requireDevice);
+desk.use('/visitors', requireShift);
+desk.use('/visitors/*', requireShift);
+for (const path of ['/collections', '/workshops', '/petty-cash', '/mailing-list']) { desk.use(path, requireShift); desk.use(`${path}/*`, requireShift); }
+teamRoutes(desk);
+const onShift = teamLabel;
 
 type C = Context<AppEnv>;
-
-const onShift = (c: C) => {
-  const p = c.get('deskPerson');
-  return p ? <>On shift: <b style="font-weight:600">{p.name.split(' ')[0]}</b></> : <>Nobody signed in</>;
-};
-
-async function currentLog(c: C) {
-  const p = c.get('deskPerson');
-  if (!p) return null;
-  return c.env.DB.prepare('SELECT * FROM shift_logs WHERE person_id = ? AND device_id = ? AND ended_at IS NULL ORDER BY id DESC LIMIT 1').bind(p.id, c.get('device')!.id).first<Record<string, any>>();
-}
-
-// ---------- Desk home ----------
-desk.get('/', async (c) => {
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const tz = s.gallery.timezone;
-  const date = today(tz);
-  const [day] = await buildRoster(db, s, date, date);
-  const deskPerson = c.get('deskPerson');
-  const unread = deskPerson ? await unreadMessages(db, deskPerson.id) : 0;
-  const mustRead = deskPerson ? await mustReadCount(db, deskPerson.id) : 0;
-  return render(c, 'Desk home', (
-    <TabletShell title="Desk home" home={false} right={<><span class="dot" aria-hidden="true" /> All saved</>}>
-      <div class="tablet-body">
-        <main class="tablet-main">
-          <h1>What would you like to do?</h1>
-          <Flash msg={msg(c)} />
-          <div class="grid3" style="flex:1">
-            <a class="big-tile red" href="/desk/who"><span aria-hidden="true" style="font-size:36px">⌂</span><span><b>Start my shift</b><small>Handover notes and opening up</small></span></a>
-            <a class="big-tile mustard" href="/desk/visitors"><span aria-hidden="true" style="font-size:36px">☺</span><span><b>Visitors</b><small>Tap for every group that comes in</small></span></a>
-            <a class="big-tile" href="/desk/end"><span aria-hidden="true" style="font-size:36px">🔒︎</span><span><b>End my shift</b><small>Takings, notes and locking up</small></span></a>
-            <a class="big-tile olive" href="/desk/sales"><span aria-hidden="true" style="font-size:36px">$</span><span><b>Sales</b><small>Scan or tap items, cash, EFTPOS or voucher</small></span></a>
-            <a class="big-tile outline-red" href="/desk/messages">{unread ? <span class="badge">{unread}</span> : null}<span aria-hidden="true" style="font-size:36px">✉</span><span><b>Messages</b><small>Shift notes and committee</small></span></a>
-            <a class="big-tile outline-red" href="/desk/guides">{mustRead ? <span class="badge">{mustRead} must-read</span> : null}<span aria-hidden="true" style="font-size:36px">?</span><span><b>How do I…?</b><small>Guides</small></span></a>
-          </div>
-          <nav class="grid3" aria-label="More tasks" style="grid-template-columns:repeat(5,minmax(0,1fr))">
-            <a class="btn btn-sm" href="/desk/collections">Collections</a>
-            <a class="btn btn-sm" href="/desk/workshops">Workshops</a>
-            <a class="btn btn-sm btn-danger" href="/desk/report">Report a problem</a>
-            <a class="btn btn-sm" href="/desk/petty-cash">Petty cash</a>
-            <a class="btn btn-sm" href="/desk/mailing-list">Mailing list</a>
-          </nav>
-          <Tip id="desk-start" title="Start here when you arrive" text="Tap Start my shift, then your name. It walks you through opening up, one step at a time." hidden={tipHidden(c, 'desk-start')} back="/desk" />
-        </main>
-        <aside class="tablet-aside">
-          <div><span class="muted">Today</span><h2 style="font-size:24px;font-weight:600">{prettyDate(date, true)}</h2></div>
-          <span class="eyebrow" style="color:var(--olive)">Today's team</span>
-          {day?.closed ? <div class="notice notice-info">Gallery closed{day.closureReason ? ` — ${day.closureReason}` : ''}</div> : null}
-          {(day?.slots ?? []).map((x) => (
-            <div class="cart-line" style="justify-content:space-between"><b>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || 'Nobody yet'}</b><span class="small muted">{prettyTime(x.start)} – {prettyTime(x.end)}</span></div>
-          ))}
-          <div class="grow" />
-          <a class="btn btn-sm" href="/desk/dropoff">🔒︎ Committee: artist drop-off</a>
-          <a class="btn btn-sm" href="/desk/fix-sale">🔒︎ Committee: fix a sale</a>
-          <a class="btn btn-sm" href="/desk/banking">🔒︎ Treasurer: cash for banking</a>
-        </aside>
-      </div>
-    </TabletShell>
-  ));
-});
-
-// ---------- Who's starting ----------
-desk.get('/who', async (c) => {
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const date = today(s.gallery.timezone);
-  const [day] = await buildRoster(db, s, date, date);
-  const rostered = (day?.slots ?? []).flatMap((x) => x.people.map((p) => ({ ...p, slot: x })));
-  const all = (await db.prepare('SELECT id, name FROM people WHERE active = 1 ORDER BY name').all<{ id: number; name: string }>()).results ?? [];
-  return render(c, "Who's starting?", (
-    <TabletShell title="Start my shift" right={prettyDate(date, true)}>
-      <div class="tablet-main" style="padding:40px 64px">
-        <h1 style="font-size:34px">Who's starting?</h1>
-        <p class="muted">Tap your name.</p>
-        <div class="grid2">
-          {rostered.map((r) => (
-            <form method="post" action="/desk/who"><input type="hidden" name="person" value={r.id} /><input type="hidden" name="slot" value={r.slot.slot} />
-              <button class="big-tile red" style="width:100%;text-align:left;cursor:pointer"><b style="font-size:30px">{r.name}</b><small>Rostered {prettyTime(r.slot.start)} – {prettyTime(r.slot.end)}</small></button>
-            </form>
-          ))}
-        </div>
-        {rostered.length === 0 ? <p class="notice notice-info">Nobody is rostered today. Choose your name below.</p> : null}
-        <form method="post" action="/desk/who" class="panel row" style="margin-top:auto">
-          <span class="grow"><b>Not on the list?</b><br /><small class="muted">Filling in for someone, or an extra pair of hands</small></span>
-          <select name="person" aria-label="Choose my name" style="max-width:280px">{all.map((p) => <option value={p.id}>{p.name}</option>)}</select>
-          <button class="btn btn-primary">That's me</button>
-        </form>
-      </div>
-    </TabletShell>
-  ));
-});
-
-desk.post('/who', async (c) => {
-  const f = await form(c);
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const device = c.get('device')!;
-  const person = await getPerson(db, Number(f.person));
-  if (!person?.active) return c.redirect('/desk/who');
-  const tz = s.gallery.timezone;
-  const n = nowParts(tz);
-  const slot = f.slot || currentSlot(s, n.date, n.minutes)?.id || null;
-  await db.prepare(`UPDATE devices SET current_person_id = ?, current_since = datetime('now') WHERE id = ?`).bind(person.id, device.id).run();
-  await db.prepare(`INSERT INTO shift_logs (date, slot, person_id, device_id, started_at) VALUES (?, ?, ?, ?, datetime('now'))`).bind(n.date, slot, person.id, device.id).run();
-  await audit(db, { personId: person.id, deviceId: device.id, action: 'shift.start', entity: 'shift_log', after: { date: n.date, slot } });
-  return c.redirect('/desk/start?step=1');
-});
-
-// ---------- Start my shift ----------
-desk.get('/start', async (c) => {
-  const s = c.get('settings');
-  const p = c.get('deskPerson');
-  if (!p) return c.redirect('/desk/who');
-  const steps = s.checklists.open;
-  const total = steps.length;
-  const step = Math.min(Math.max(1, Number(c.req.query('step') ?? 1)), total + 1);
-  if (step > total) {
-    return render(c, 'Gallery open', (
-      <TabletShell title="Start my shift" right={onShift(c)}>
-        <Done title="The gallery is open" text={`Have a lovely shift, ${p.name.split(' ')[0]}.`}><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done>
-      </TabletShell>
-    ));
-  }
-  const st = steps[step - 1];
-  let notes: { name: string; body: string; created_at: string }[] = [];
-  if (step === 1) {
-    notes = (await c.env.DB.prepare(`SELECT p.name, m.body, m.created_at FROM messages m JOIN people p ON p.id = m.author_id WHERE m.audience IN ('shift','volunteers') AND m.deleted_at IS NULL AND m.done_at IS NULL ORDER BY m.created_at DESC LIMIT 5`).all<any>()).results ?? [];
-  }
-  const balance = await tinBalance(c.env.DB);
-  return render(c, 'Start my shift', (
-    <TabletShell title={`Step ${step} of ${total}`} right={onShift(c)}>
-      <div class="tablet-center"><div>
-        <Steps total={total} at={step} />
-        <h1>{st.title}</h1>
-        <p style="font-size:18px">{st.text}</p>
-        {st.photo ? <img src={st.photo} alt="" style="border-radius:12px;max-height:280px;object-fit:cover" /> : null}
-        {step === 1 ? (notes.length ? notes.map((n) => <div class="panel"><small class="muted">{n.name} · {prettyStamp(n.created_at, s.gallery.timezone)}</small><p style="white-space:pre-line">{n.body}</p></div>) : <p class="muted">No notes from the last shift.</p>) : null}
-        <form method="post" action={`/desk/start?step=${step}`} class="stack">
-          {st.ask === 'float' ? <MoneyInput name="float" label="Float counted" hint={`Should be about ${money(balance)}. Doesn't match? Just write what you counted.`} /> : null}
-          <button class="btn btn-primary btn-big">{step === 1 ? 'Got it' : step === total ? 'Done — we’re open' : 'Done, next'}</button>
-          {step > 1 ? <a class="btn-link center" href={`/desk/start?step=${step - 1}`}>Previous step</a> : null}
-        </form>
-      </div></div>
-    </TabletShell>
-  ));
-});
-
-desk.post('/start', async (c) => {
-  const s = c.get('settings');
-  const f = await form(c);
-  const step = Number(c.req.query('step') ?? 1);
-  const log = await currentLog(c);
-  if (log) {
-    const done = JSON.parse(log.checklist_open ?? '[]') as number[];
-    if (!done.includes(step)) done.push(step);
-    const fl = toCents(f.float);
-    await c.env.DB.prepare('UPDATE shift_logs SET checklist_open = ?, float_counted_cents = COALESCE(?, float_counted_cents) WHERE id = ?').bind(JSON.stringify(done), fl, log.id).run();
-  }
-  return c.redirect(`/desk/start?step=${Math.min(step + 1, s.checklists.open.length + 1)}`);
-});
-
-// ---------- End my shift ----------
-desk.get('/end', async (c) => {
-  const s = c.get('settings');
-  const p = c.get('deskPerson');
-  if (!p) return c.redirect(withMsg('/desk', 'Nobody is signed in on the tablet.'));
-  const log = await currentLog(c);
-  if (!log) return c.redirect(withMsg('/desk', 'There is no shift to end.'));
-  const step = Math.min(Math.max(1, Number(c.req.query('step') ?? 1)), 5);
-  const db = c.env.DB;
-  const since = log.started_at as string;
-  const balance = await tinBalance(db);
-  const cashSales = await cashSalesSince(db, since);
-  const eft = await eftposSince(db, since);
-  const shell = (body: any) => render(c, 'End my shift', <TabletShell title={step <= 4 ? `Step ${step} of 4` : 'All done'} right={onShift(c)}><div class="tablet-center"><div>{step <= 4 ? <Steps total={4} at={step} /> : null}{body}</div></div></TabletShell>);
-  const diffFlag = s.money.cash_difference_flag_cents;
-  if (step === 1) {
-    const counted = log.cash_counted_cents as number | null;
-    const diff = counted == null ? null : counted - balance;
-    return shell(<>
-      <h1>Count the cash tin</h1>
-      <div class="panel"><span>Should be in the tin</span><div class="big-number">{money(balance)}</div><small class="muted">Includes {money(cashSales.cents)} cash sales this shift ({cashSales.count})</small></div>
-      <form method="post" action="/desk/end?step=1" class="stack">
-        <MoneyInput name="cash" label="Cash you counted" value={counted != null ? (counted / 100).toFixed(2) : ''} required />
-        {diff != null && diff !== 0 ? (
-          <div class="notice notice-warn stack"><b>{diff > 0 ? `${money(diff)} more than expected` : `${money(-diff)} short`}</b><span style="font-weight:300">That's OK — count once more. If it's still different, add a quick note for the treasurer.</span><input name="note" placeholder="e.g. gave wrong change once" value={log.diff_note ?? ''} /></div>
-        ) : null}
-        {diff === 0 ? <div class="notice notice-ok">Matches — thank you!</div> : null}
-        <button class="btn btn-primary btn-big" name="go" value="check">{counted == null ? 'Check' : 'Check again'}</button>
-        {counted != null ? <button class="btn btn-big" name="go" value="next">Next</button> : null}
-      </form>
-    </>);
-  }
-  if (step === 2) {
-    const slip = log.eftpos_slip_cents as number | null;
-    const diff = slip == null ? null : slip - eft.cents;
-    return shell(<>
-      <h1>Check the card machine</h1>
-      <p>Print the settlement slip from the EFTPOS machine.</p>
-      <div class="panel"><span>The portal recorded</span><div class="big-number">{money(eft.cents)}</div><small class="muted">{eft.count} EFTPOS sale{eft.count === 1 ? '' : 's'} this shift</small></div>
-      <form method="post" action="/desk/end?step=2" class="stack">
-        <MoneyInput name="slip" label="Total on the settlement slip" value={slip != null ? (slip / 100).toFixed(2) : ''} required />
-        {diff != null && diff !== 0 ? <div class="notice notice-warn stack"><b>{diff > 0 ? `${money(diff)} more on the slip` : `${money(-diff)} less on the slip`}</b><span style="font-weight:300">A sale may have been missed in the portal. Add a note — the treasurer will check it.</span><input name="note" placeholder="e.g. card sale at 2pm not entered" /></div> : null}
-        {diff === 0 ? <div class="notice notice-ok">Matches — thank you!</div> : null}
-        <button class="btn btn-primary btn-big" name="go" value="check">{slip == null ? 'Check' : 'Check again'}</button>
-        {slip != null ? <button class="btn btn-big" name="go" value="next">Next</button> : null}
-        <a class="btn-link center" href="/desk/end?step=1">Previous step</a>
-      </form>
-    </>);
-  }
-  if (step === 3) {
-    return shell(<>
-      <h1>Anything to pass on?</h1>
-      <form method="post" action="/desk/end?step=3" class="stack">
-        <label class="field">Note for the next shift<textarea name="note" placeholder="e.g. Artist collecting a painting Saturday" /></label>
-        <span class="hint">Leave blank if nothing to report</span>
-        <fieldset style="border:0;padding:0;margin:0" class="stack"><legend style="font-weight:500">Does the committee need to know?</legend>
-          <div class="choices" style="grid-template-columns:repeat(2,minmax(0,1fr))"><label class="choice"><input type="radio" name="committee" value="no" checked /><span>No</span></label><label class="choice"><input type="radio" name="committee" value="yes" /><span>Yes</span></label></div>
-        </fieldset>
-        <label class="field">If yes, what do they need to know?<input name="committee_note" placeholder="One line is enough" /></label>
-        <span class="hint">This is emailed to the committee straight away.</span>
-        <button class="btn btn-primary btn-big">Next</button>
-        <a class="btn-link center" href="/desk/end?step=2">Previous step</a>
-      </form>
-    </>);
-  }
-  if (step === 4) {
-    return shell(<>
-      <h1>Lock up</h1>
-      <p class="muted">Tick each one as you do it.</p>
-      <form method="post" action="/desk/end?step=4" class="stack">
-        {s.checklists.close.map((t, i) => <label class="check card"><input type="checkbox" name={`t${i}`} required />{t}</label>)}
-        <button class="btn btn-primary btn-big">Finish and save</button>
-        <a class="btn-link center" href="/desk/end?step=3">Previous step</a>
-      </form>
-    </>);
-  }
-  return shell(<Done title="All saved — thank you!" text="Your note will be waiting for the next volunteer."><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done>);
-});
-
-desk.post('/end', async (c) => {
-  const s = c.get('settings');
-  const f = await form(c);
-  const step = Number(c.req.query('step') ?? 1);
-  const db = c.env.DB;
-  const p = c.get('deskPerson');
-  const log = await currentLog(c);
-  if (!p || !log) return c.redirect('/desk');
-  if (step === 1) {
-    const cash = toCents(f.cash);
-    const expected = await tinBalance(db);
-    await db.prepare('UPDATE shift_logs SET cash_counted_cents = ?, cash_expected_cents = ?, diff_note = COALESCE(NULLIF(?, \'\'), diff_note) WHERE id = ?').bind(cash, expected, f.note ?? '', log.id).run();
-    return c.redirect(f.go === 'next' ? '/desk/end?step=2' : '/desk/end?step=1');
-  }
-  if (step === 2) {
-    const slip = toCents(f.slip);
-    const eft = await eftposSince(db, log.started_at);
-    const note = f.note ? `${log.diff_note ? log.diff_note + ' | ' : ''}EFTPOS: ${f.note}` : log.diff_note;
-    await db.prepare('UPDATE shift_logs SET eftpos_slip_cents = ?, eftpos_expected_cents = ?, diff_note = ? WHERE id = ?').bind(slip, eft.cents, note, log.id).run();
-    return c.redirect(f.go === 'next' ? '/desk/end?step=3' : '/desk/end?step=2');
-  }
-  if (step === 3) {
-    if (f.note) await db.prepare(`INSERT INTO messages (audience, body, author_id) VALUES ('shift', ?, ?)`).bind(f.note, p.id).run();
-    if (f.committee === 'yes' && f.committee_note) {
-      await db.prepare(`INSERT INTO messages (audience, body, author_id) VALUES ('committee', ?, ?)`).bind(f.committee_note, p.id).run();
-      await sendTemplate(c.env, s, await recipientsFor(db, s.alerts.committee_messages), 'committee_flag', { name: p.name, body: f.committee_note });
-    }
-    return c.redirect('/desk/end?step=4');
-  }
-  if (step === 4) {
-    await db.prepare(`UPDATE shift_logs SET ended_at = datetime('now'), checklist_close = ? WHERE id = ?`).bind(JSON.stringify(Object.keys(f)), log.id).run();
-    await db.prepare('UPDATE devices SET current_person_id = NULL, current_since = NULL WHERE id = ?').bind(c.get('device')!.id).run();
-    await audit(db, { personId: p.id, deviceId: c.get('device')!.id, action: 'shift.end', entity: 'shift_log', entityId: log.id });
-    // Flag big differences to the treasurer
-    const fresh = await db.prepare('SELECT * FROM shift_logs WHERE id = ?').bind(log.id).first<any>();
-    const cashDiff = Math.abs((fresh.cash_counted_cents ?? 0) - (fresh.cash_expected_cents ?? 0));
-    const eftDiff = Math.abs((fresh.eftpos_slip_cents ?? 0) - (fresh.eftpos_expected_cents ?? 0));
-    if (cashDiff > s.money.cash_difference_flag_cents || eftDiff > 0) {
-      const { sendEmail } = await import('../lib/email');
-      await sendEmail(c.env, s, await recipientsFor(db, s.alerts.banking), `Takings difference — ${p.name}, ${fresh.date}`,
-        `Cash: counted ${money(fresh.cash_counted_cents)}, expected ${money(fresh.cash_expected_cents)}.\nEFTPOS: slip ${money(fresh.eftpos_slip_cents)}, portal ${money(fresh.eftpos_expected_cents)}.\nNote: ${fresh.diff_note ?? '—'}`);
-    }
-    return c.redirect('/desk/end?step=5');
-  }
-  return c.redirect('/desk');
-});
 
 // ---------- Visitors ----------
 desk.get('/visitors', async (c) => {
@@ -313,26 +33,32 @@ desk.get('/visitors', async (c) => {
   const db = c.env.DB;
   const date = today(s.gallery.timezone);
   const t = await db.prepare('SELECT COALESCE(SUM(people_count),0) AS n, COUNT(*) AS g FROM visitor_entries WHERE date = ?').bind(date).first<{ n: number; g: number }>();
-  const sizes = s.visitors.group_sizes.map((n, i, a) => (i === a.length - 1 ? `${n}+` : String(n)));
+  const sizes = s.visitors.group_sizes.map(String);
+  const more = (s.visitors.group_sizes.at(-1) ?? 5) + 1;
   return render(c, 'Visitors', (
     <TabletShell title="Visitors" right={onShift(c)}>
-      <form method="post" class="tablet-body">
+      <form method="post" class="tablet-body" id="visitor-form">
         <main class="tablet-main">
           <h1>Who just came in?</h1>
-          <section class="stack"><h2>1. How many people?</h2><Choices name="size" options={sizes} cols={sizes.length} required /></section>
+          <section class="stack"><h2>1. How many people?</h2><Choices name="size" options={[...sizes, 'More']} cols={sizes.length + 1} required />
+            <label class="field show-if-more" style="max-width:280px">How many people?<input type="number" name="size_more" inputmode="numeric" min={more} max={500} placeholder={`${more} or more`} /></label></section>
           <section class="stack"><h2>2. Where are they from?</h2><Choices name="origin" options={s.visitors.origins} cols={Math.min(5, s.visitors.origins.length)} required /></section>
           <section class="stack"><h2>3. Why did they come in?</h2><Choices name="reason" options={s.visitors.reasons} cols={Math.min(4, s.visitors.reasons.length)} required /></section>
-          <Tip id="desk-visitors" title="One tap per group" text="Tap one button in each row, then Save. Busy? Use the paper tally and enter it later." hidden={tipHidden(c, 'desk-visitors')} back="/desk/visitors" />
+          <Tip id="desk-visitors" title="One tap per group" text="Tap one button in each row, then Save. Busy? Use the paper tally and enter it later." hidden={tipHidden(c, 'desk-visitors')} back="/desk/visitors" nested />
         </main>
         <aside class="tablet-aside">
           <div><span class="muted">Visitors today</span><div style="font-size:72px;font-weight:600;line-height:1">{t?.n ?? 0}</div><span class="muted">in {t?.g ?? 0} groups</span></div>
           <Flash msg={msg(c)} />
           <div class="grow" />
           <div class="grid2"><a class="btn btn-sm" href="/desk/sales">Sales</a><a class="btn btn-sm btn-danger" href="/desk/messages">Messages</a></div>
-          <button class="btn btn-primary btn-big">Save</button>
+          <button class="btn btn-primary btn-big" id="visitor-save" disabled>Save</button>
+          <span class="small muted center" id="visitor-hint">Tap one button in each row first</span>
           <a class="btn-link center" href="/desk/visitors/paper">Enter a paper tally</a>
         </aside>
       </form>
+      {raw(`<script>(function(){var f=document.getElementById('visitor-form'),b=document.getElementById('visitor-save'),h=document.getElementById('visitor-hint'),m=f.querySelector('input[name=size_more]');
+function upd(){var more=f.querySelector('input[name=size][value=More]:checked');m.required=!!more;if(more&&document.activeElement!==m&&!m.value)m.focus();var ok=f.checkValidity();b.disabled=!ok;h.hidden=ok}
+f.addEventListener('change',upd);f.addEventListener('input',upd);upd();})();</script>`)}
     </TabletShell>
   ));
 });
@@ -340,11 +66,11 @@ desk.get('/visitors', async (c) => {
 desk.post('/visitors', async (c) => {
   const s = c.get('settings');
   const f = await form(c);
-  const n = parseInt(f.size, 10);
-  if (!n || !s.visitors.origins.includes(f.origin) || !s.visitors.reasons.includes(f.reason)) return c.redirect(withMsg('/desk/visitors', 'Tap one button in each row.'));
+  const n = f.size === 'More' ? parseInt(f.size_more, 10) : parseInt(f.size, 10);
+  if (!n || n < 1 || n > 500 || !s.visitors.origins.includes(f.origin) || !s.visitors.reasons.includes(f.reason)) return c.redirect(withMsg('/desk/visitors', 'Tap one button in each row.'));
   await c.env.DB.prepare('INSERT INTO visitor_entries (date, people_count, origin, reason, device_id, person_id) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(today(s.gallery.timezone), n, f.origin, f.reason, c.get('device')!.id, c.get('deskPerson')?.id ?? null).run();
-  return c.redirect(withMsg('/desk/visitors', 'Saved — thank you!'));
+  return c.redirect(withMsg('/desk/visitors', `Saved: ${n} ${n === 1 ? 'person' : 'people'}`));
 });
 
 desk.get('/visitors/paper', (c) => {
@@ -372,58 +98,6 @@ desk.post('/visitors/paper', async (c) => {
   return c.redirect(withMsg('/desk/visitors/paper', 'Added. Enter the next group.'));
 });
 
-// ---------- Messages & guides on the tablet ----------
-const deskAuthor = (c: C) => c.get('deskPerson')?.id ?? 0;
-desk.get('/messages', async (c) => {
-  if (!c.get('deskPerson')) return c.redirect(withMsg('/desk', 'Tap Start my shift and your name first.'));
-  const tab = c.req.query('tab') === 'committee' ? 'committee' : 'shift';
-  return render(c, 'Messages', (
-    <TabletShell title="Messages" right={onShift(c)}>
-      <div class="tablet-main" style="max-width:900px;margin:0 auto;width:100%"><Flash msg={msg(c)} /><MessageList c={c} tab={tab} base="/desk/messages" authorId={deskAuthor(c)} /></div>
-    </TabletShell>
-  ));
-});
-desk.post('/messages', (c) => postMessage(c, deskAuthor(c), '/desk/messages'));
-desk.post('/messages/:id/edit', (c) => editMessage(c, deskAuthor(c), '/desk/messages'));
-desk.post('/messages/:id/delete', (c) => deleteMessage(c, deskAuthor(c), '/desk/messages'));
-desk.post('/messages/:id/done', (c) => markDone(c, deskAuthor(c), '/desk/messages'));
-
-desk.get('/guides', async (c) => {
-  const { guidesFor } = await import('./shared');
-  const p = c.get('deskPerson');
-  const list = await guidesFor(c.env.DB, p?.id ?? 0);
-  return render(c, 'How do I…?', (
-    <TabletShell title="How do I…?" right={onShift(c)}>
-      <div class="tablet-main" style="max-width:900px;margin:0 auto;width:100%">
-        <h1>Guides</h1>
-        {list.map((g) => <a class="shift" href={`/desk/guides/${g.id}`}><span><b>{g.title}</b><small class="muted">{g.category}</small></span>{g.must_read && g.state !== 'read' ? <Pill color="red">{g.state === 'updated' ? 'Updated' : 'Must read'}</Pill> : <span>›</span>}</a>)}
-      </div>
-    </TabletShell>
-  ));
-});
-desk.get('/guides/:id', async (c) => {
-  const { guideBody } = await import('./shared');
-  const p = c.get('deskPerson');
-  const g = await guideBody(c, Number(c.req.param('id')), p?.id ?? 0);
-  if (!g) return c.redirect('/desk/guides');
-  return render(c, g.title, (
-    <TabletShell title="How do I…?" right={onShift(c)}>
-      <div class="tablet-main" style="max-width:800px;margin:0 auto;width:100%">
-        <a class="btn-link" href="/desk/guides">‹ All guides</a>
-        <h1>{g.title}</h1>
-        {g.state === 'updated' && g.changes_note ? <div class="panel" style="background:var(--mustard)"><b>What's changed</b><p>{g.changes_note}</p></div> : null}
-        <article style="font-size:19px;line-height:1.7" dangerouslySetInnerHTML={{ __html: g.html }} />
-        {g.must_read && p && g.state !== 'read' ? <form method="post" action={`/desk/guides/${g.id}/read`}><button class="btn btn-primary btn-big btn-block">I've read and understood this</button></form> : null}
-      </div>
-    </TabletShell>
-  ));
-});
-desk.post('/guides/:id/read', async (c) => {
-  const { ackGuide } = await import('./shared');
-  const p = c.get('deskPerson');
-  if (p) await ackGuide(c.env.DB, Number(c.req.param('id')), p.id);
-  return c.redirect('/desk/guides');
-});
 
 // ---------- Collections (red dots + artist returns) ----------
 desk.get('/collections', async (c) => {
@@ -444,7 +118,7 @@ desk.get('/collections', async (c) => {
           {list.length === 0 ? <p class="muted">Nothing waiting to be collected.</p> : null}
           {list.map((x: any) => (
             <a class="shift" href={`/desk/collections?tab=${tab}&id=${x.id}`} style={cur?.id === x.id ? 'border-color:var(--ink);background:var(--cream)' : ''}>
-              <span><b>{tab === 'buyers' ? `● ${x.description}` : `${x.name} — ${JSON.parse(x.item_ids).length} piece(s)`}</b><small>{tab === 'buyers' ? `Buyer: ${x.buyer_name ?? '—'}` : x.reason ?? ''}</small></span>
+              <span><b>{tab === 'buyers' ? `● ${x.description}` : `${x.name}: ${JSON.parse(x.item_ids).length} piece(s)`}</b><small>{tab === 'buyers' ? `Buyer: ${x.buyer_name ?? 'not given'}` : x.reason ?? ''}</small></span>
               <small>{tab === 'buyers' ? (x.collect_after ? `Collect after ${prettyDate(x.collect_after)}` : '') : 'Ready to collect'}</small>
             </a>
           ))}
@@ -457,7 +131,7 @@ desk.get('/collections', async (c) => {
               <label class="check"><input type="checkbox" required />{tab === 'buyers' ? 'Checked their name and that it is fully paid' : 'Checked every piece against the list and its condition'}</label>
               <label class="field">Collected by (name)<input name="by" required /></label>
               <div class="grow" />
-              <button class="btn btn-primary btn-big">{tab === 'buyers' ? 'Handed over — sign off' : 'Returned — sign off'}</button>
+              <button class="btn btn-primary btn-big">{tab === 'buyers' ? 'Handed over: sign off' : 'Returned: sign off'}</button>
             </form>
           ) : <p class="muted">Choose a collection.</p>}
         </aside>
@@ -518,10 +192,10 @@ desk.post('/report', async (c) => {
   const to = await recipientsFor(c.env.DB, kind === 'incident' ? s.alerts.incidents : s.alerts.maintenance);
   if (kind !== 'repair') {
     const { sendEmail } = await import('../lib/email');
-    await sendEmail(c.env, s, to, `${kind === 'incident' ? 'Incident' : 'Hazard'} reported at the gallery`, `${f.description}\n\nWhere: ${f.location || '—'}\nWho: ${f.involved || '—'}\nWhen: ${f.happened_at || '—'}\nFirst aid: ${f.first_aid ? 'yes' : 'no'}\nReported by: ${c.get('deskPerson')?.name ?? 'tablet'}`);
+    await sendEmail(c.env, s, to, `${kind === 'incident' ? 'Incident' : 'Hazard'} reported at the gallery`, `${f.description}\n\nWhere: ${f.location || 'not given'}\nWho: ${f.involved || 'not given'}\nWhen: ${f.happened_at || 'not given'}\nFirst aid: ${f.first_aid ? 'yes' : 'no'}\nReported by: ${c.get('deskPerson')?.name ?? 'tablet'}`);
   }
   await audit(c.env.DB, { personId: c.get('deskPerson')?.id, action: 'report.create', entity: 'report', entityId: r.meta.last_row_id });
-  return render(c, 'Report sent', <TabletShell title="Report a problem" right={onShift(c)}><Done title="Report sent — thank you" text={kind === 'incident' ? 'The committee has been emailed. Someone will follow up with you.' : 'It is on the maintenance list.'}><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done></TabletShell>);
+  return render(c, 'Report sent', <TabletShell title="Report a problem" right={onShift(c)}><Done title="Report sent" text={kind === 'incident' ? 'The committee has been emailed. Someone will follow up with you.' : 'It is on the maintenance list.'}><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done></TabletShell>);
 });
 
 // ---------- Petty cash ----------
@@ -535,7 +209,8 @@ desk.get('/petty-cash', async (c) => {
           <h1>Taking cash out of the tin to buy something</h1>
           <Choices name="what" options={['Milk, tea, coffee', 'Cleaning', 'Stationery', 'Other']} cols={4} required />
           <div class="grid2"><MoneyInput name="amount" label="How much did you take?" required /><label class="field">Where from?<input name="shop" placeholder="e.g. Foodland" /></label></div>
-          <label class="field">Photo of the receipt (required)<input type="file" name="receipt" accept="image/*" capture="environment" required style="min-height:56px" /></label>
+          <PhotoInput name="receipt" label="Photo of the receipt" required />
+          <PhotoScript />
           <p class="muted">Put the paper receipt and any change in the tin too.</p>
         </main>
         <aside class="tablet-aside">
@@ -555,14 +230,15 @@ desk.post('/petty-cash', async (c) => {
   const body = await c.req.parseBody();
   const amount = toCents(body.amount);
   if (!amount || amount <= 0) return c.redirect(withMsg('/desk/petty-cash', 'Please enter the amount.'));
-  if (amount > s.money.petty_cash_limit_cents) return c.redirect(withMsg('/desk/petty-cash', `That is over the ${money(s.money.petty_cash_limit_cents)} limit — please ask the treasurer first.`));
+  if (amount > s.money.petty_cash_limit_cents) return c.redirect(withMsg('/desk/petty-cash', `That is over the ${money(s.money.petty_cash_limit_cents)} limit. Please ask the treasurer first.`));
   let receiptKey: string | null = null;
   const file = body.receipt;
-  if (file instanceof File && file.size && c.env.UPLOADS) {
+  if (!(file instanceof File) || !file.size) return c.redirect(withMsg('/desk/petty-cash', 'Please add a photo of the receipt.'));
+  if (c.env.UPLOADS) {
     receiptKey = `receipts/${today(s.gallery.timezone)}-${crypto.randomUUID()}`;
     await c.env.UPLOADS.put(receiptKey, file.stream(), { httpMetadata: { contentType: file.type } });
   }
-  await addCash(c.env.DB, { kind: 'petty', amount: -amount, note: `${body.what ?? ''} ${body.shop ? '— ' + body.shop : ''}`.trim(), receiptKey, personId: c.get('deskPerson')?.id, deviceId: c.get('device')!.id });
+  await addCash(c.env.DB, { kind: 'petty', amount: -amount, note: `${body.what ?? ''} ${body.shop ? 'from ' + body.shop : ''}`.trim(), receiptKey, personId: c.get('deskPerson')?.id, deviceId: c.get('device')!.id });
   return render(c, 'Recorded', <TabletShell title="Petty cash" right={onShift(c)}><Done title="Recorded" text="The cash tin total has gone down, so your end-of-shift count will still match."><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done></TabletShell>);
 });
 
@@ -581,7 +257,7 @@ desk.get('/workshops', async (c) => {
         <main class="tablet-main">
           {!w ? <p class="muted">No workshops coming up.</p> : <>
             <div><span class="eyebrow" style="color:var(--olive)">{prettyDate(w.date, true)} {w.start_time ? `· ${prettyTime(w.start_time)}–${prettyTime(w.end_time ?? w.start_time)}` : ''}</span><h1>{w.title}</h1></div>
-            {w.children ? <div class="row"><Pill color="mustard">Children attending — parent or guardian stays</Pill></div> : null}
+            {w.children ? <div class="row"><Pill color="mustard">Children attending: parent or guardian stays</Pill></div> : null}
             {people.map((p: any) => (
               <form method="post" action={`/desk/workshops/${p.id}/toggle`} class="card row">
                 <span class="grow"><b>{p.name}</b>{p.guardian ? <> with {p.guardian}</> : null}<br /><small style={p.paid ? '' : 'color:var(--red)'}>{p.paid ? 'Paid' : 'Pay on the day'}</small></span>
@@ -652,26 +328,31 @@ async function pinGate(c: C, perm: string, title: string, sub: string, action: s
  * Check a PIN against everyone who has the permission. In demo mode any 4 digits sign in as the
  * first person with that permission (or a demo committee member).
  */
-async function checkPin(c: C, perm: string, pin: string): Promise<number | null> {
+async function checkPin(c: C, perm: string, pin: string): Promise<number | 'locked' | null> {
   const db = c.env.DB;
   const s = c.get('settings');
+  const device = c.get('device')!;
   const rolesWith = Object.entries(s.roles).filter(([, perms]) => perms.includes(perm)).map(([r]) => r);
-  const rows = (await db.prepare(`SELECT id, roles, pin_hash, pin_fails, pin_locked_until FROM people WHERE active = 1`).all<any>()).results ?? [];
+  const rows = (await db.prepare(`SELECT id, roles, pin_hash FROM people WHERE active = 1 AND pin_hash IS NOT NULL`).all<any>()).results ?? [];
   const eligible = rows.filter((r: any) => (JSON.parse(r.roles) as string[]).some((x) => rolesWith.includes(x)));
-  if (c.get('demo') && /^\d{4}$/.test(pin)) return eligible[0]?.id ?? null;
+  if (c.get('demo') && /^\d{4}$/.test(pin)) {
+    const any = (await db.prepare(`SELECT id, roles FROM people WHERE active = 1`).all<any>()).results ?? [];
+    return any.find((r: any) => (JSON.parse(r.roles) as string[]).some((x) => rolesWith.includes(x)))?.id ?? null;
+  }
+  // Wrong tries are counted per tablet: 5 in a row locks the PIN pad on this tablet for 15 minutes.
+  const d = await db.prepare('SELECT pin_fails, pin_locked_until FROM devices WHERE id = ?').bind(device.id).first<{ pin_fails: number; pin_locked_until: string | null }>();
+  const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  if (d?.pin_locked_until && d.pin_locked_until > nowIso) return 'locked';
   for (const r of eligible) {
-    if (r.pin_locked_until && r.pin_locked_until > new Date().toISOString().replace('T', ' ').slice(0, 19)) continue;
     if (await verifyPin(pin, r.pin_hash)) {
-      await db.prepare('UPDATE people SET pin_fails = 0 WHERE id = ?').bind(r.id).run();
+      await db.prepare('UPDATE devices SET pin_fails = 0, pin_locked_until = NULL WHERE id = ?').bind(device.id).run();
       return r.id;
     }
   }
-  // Count a failure against everyone eligible (we can't tell whose PIN it was meant to be).
-  for (const r of eligible) {
-    const fails = (r.pin_fails ?? 0) + 1;
-    await db.prepare('UPDATE people SET pin_fails = ?, pin_locked_until = ? WHERE id = ?').bind(fails >= 5 ? 0 : fails, fails >= 5 ? isoIn(15) : r.pin_locked_until, r.id).run();
-  }
-  return null;
+  const fails = (d?.pin_fails ?? 0) + 1;
+  await db.prepare('UPDATE devices SET pin_fails = ?, pin_locked_until = ? WHERE id = ?').bind(fails >= 5 ? 0 : fails, fails >= 5 ? isoIn(15) : null, device.id).run();
+  await audit(db, { deviceId: device.id, action: 'pin.fail', entity: perm });
+  return fails >= 5 ? 'locked' : null;
 }
 
 for (const [path, perm, sub] of [
@@ -682,6 +363,7 @@ for (const [path, perm, sub] of [
   desk.post(`${path}/pin`, async (c) => {
     const f = await form(c);
     const pid = await checkPin(c, perm, f.pin ?? '');
+    if (pid === 'locked') return c.redirect(withMsg(`/desk${path}`, 'Too many wrong tries. The PIN pad is locked for 15 minutes.'));
     if (!pid) return c.redirect(withMsg(`/desk${path}`, 'That PIN didn’t work. Try again.'));
     await setPinCookie(c, pid);
     await audit(c.env.DB, { personId: pid, deviceId: c.get('device')!.id, action: 'pin.ok', entity: path });
@@ -711,6 +393,7 @@ desk.get('/dropoff', async (c) => {
   const added = dropId ? (await db.prepare('SELECT code, title, price_cents FROM items WHERE dropoff_id = ? ORDER BY id').bind(dropId).all<any>()).results ?? [] : [];
   const last = c.req.query('code');
   const artistSel = Number(c.req.query('artist') ?? 0);
+  const rate = await commissionFor(db, s, artistSel || artists[0]?.id || null);
   const expected = artistSel ? (await db.prepare(`SELECT id, title, price_cents FROM items WHERE artist_id = ? AND status = 'expected' ORDER BY id`).bind(artistSel).all<any>()).results ?? [] : [];
   return render(c, 'Artist drop-off', (
     <TabletShell title="Artist drop-off" right={<>🔒︎ {c.get('pinPerson')?.name}</>}>
@@ -726,7 +409,7 @@ desk.get('/dropoff', async (c) => {
           <div class="grid3">
             <label class="field">Medium<input name="medium" /></label>
             <MoneyInput name="price" label="Sale price" required />
-            <label class="field">Gallery commission %<input name="commission" inputmode="decimal" value={String(s.money.default_commission_pct)} /></label>
+            <label class="field">Gallery commission %<input name="commission" inputmode="decimal" value={String(rate.pct)} /><span class="hint">{rate.member ? 'Member rate' : `Non-member rate (members pay ${s.money.default_commission_pct}%)`}</span></label>
           </div>
           <div class="grid2"><label class="field">Quantity (shop stock)<input name="qty" inputmode="numeric" /></label><label class="field">Notes<input name="notes" placeholder="Size, framing, condition…" /></label></div>
         </main>
@@ -737,7 +420,7 @@ desk.get('/dropoff', async (c) => {
           ))}</div> : null}
           <h2 style="font-weight:600">This drop-off</h2>
           {added.length === 0 ? <p class="muted">No pieces added yet.</p> : added.map((a: any) => <div class="cart-line" style="justify-content:space-between"><span><b>{a.code}</b><br /><small>{a.title}</small></span><span>{money(a.price_cents)}</span></div>)}
-          {last ? <div class="notice notice-ok"><small>Saved — item number</small><div style="font-size:30px;font-weight:600">{last}</div><small>Write this on the back</small></div> : null}
+          {last ? <div class="notice notice-ok"><small>Saved. Item number</small><div style="font-size:30px;font-weight:600">{last}</div><small>Write this on the back</small></div> : null}
           <div class="grow" />
           <button class="btn btn-primary btn-big">Save this piece</button>
           {dropId ? <a class="btn btn-big" href={`/desk/dropoff/${dropId}/finish`}>Finish drop-off</a> : null}
@@ -763,7 +446,7 @@ desk.post('/dropoff', async (c) => {
   if (!dropId) dropId = Number((await db.prepare('INSERT INTO dropoffs (artist_id, created_by) VALUES (?, ?)').bind(artistId, pp.id).run()).meta.last_row_id);
   const code = await nextNumber(db, s, 'item');
   await db.prepare('INSERT INTO items (code, kind, title, artist_id, medium, price_cents, commission_pct, qty, notes, dropoff_id, created_by, quick_tile) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
-    .bind(code, f.kind === 'shop' ? 'shop' : 'artwork', f.title, artistId, f.medium || null, toCents(f.price), Number(f.commission) || s.money.default_commission_pct, f.qty ? Number(f.qty) : null, f.notes || null, dropId, pp.id).run();
+    .bind(code, f.kind === 'shop' ? 'shop' : 'artwork', f.title, artistId, f.medium || null, toCents(f.price), (f.commission !== '' && Number.isFinite(Number(f.commission)) ? Number(f.commission) : (await commissionFor(db, s, artistId)).pct), f.qty ? Number(f.qty) : null, f.notes || null, dropId, pp.id).run();
   await audit(db, { personId: pp.id, action: 'item.create', entity: 'item', entityId: code });
   return c.redirect(`/desk/dropoff?drop=${dropId}&artist=${artistId}&code=${encodeURIComponent(code)}`);
 });
@@ -779,7 +462,9 @@ desk.post('/dropoff/receive/:id', async (c) => {
   let dropId = Number(f.drop) || 0;
   if (!dropId) dropId = Number((await db.prepare('INSERT INTO dropoffs (artist_id, created_by) VALUES (?, ?)').bind(item.artist_id, pp.id).run()).meta.last_row_id);
   const code = await nextNumber(db, s, 'item');
-  await db.prepare(`UPDATE items SET code = ?, status = 'in_gallery', dropoff_id = ?, created_by = ? WHERE id = ?`).bind(code, dropId, pp.id, item.id).run();
+  // The rate is set at drop-off, from the artist's membership on that day.
+  const rate = await commissionFor(db, s, item.artist_id);
+  await db.prepare(`UPDATE items SET code = ?, status = 'in_gallery', dropoff_id = ?, created_by = ?, commission_pct = ? WHERE id = ?`).bind(code, dropId, pp.id, rate.pct, item.id).run();
   await audit(db, { personId: pp.id, action: 'item.receive', entity: 'item', entityId: code });
   return c.redirect(`/desk/dropoff?drop=${dropId}&artist=${item.artist_id}&code=${encodeURIComponent(code)}`);
 });
@@ -828,7 +513,7 @@ desk.get('/fix-sale', async (c) => {
           {sales.length === 0 ? <p class="muted">No sales on this day.</p> : null}
           {sales.map((x: any) => (
             <label class="choice"><input type="radio" name="sale" value={x.id} checked={x.id === sel} disabled={x.status !== 'ok'} />
-              <span style="justify-content:space-between;gap:12px;text-align:left"><span>{prettyStamp(x.at, s.gallery.timezone)}</span><span class="grow">{x.items}</span><span>{x.method}{x.status !== 'ok' ? ` · ${x.status}` : ''}</span><b>{money(x.total_cents)}</b></span>
+              <span style="justify-content:space-between;gap:16px;text-align:left;padding:10px 16px"><small style="min-width:120px">{prettyStamp(x.at, s.gallery.timezone)}</small><span class="grow" style="display:block">{x.items || 'No items'}</span><small>{x.method}{x.status !== 'ok' ? ` · ${x.status}` : ''}</small><b>{money(x.total_cents)}</b></span>
             </label>
           ))}
         </main>
@@ -836,7 +521,7 @@ desk.get('/fix-sale', async (c) => {
           <h2 style="font-weight:600">What went wrong?</h2>
           <div class="choices">
             <label class="choice"><input type="radio" name="fix" value="voided" checked /><span>Cancel the whole sale (mistake)</span></label>
-            <label class="choice"><input type="radio" name="fix" value="refunded" /><span>Customer returned it — refund</span></label>
+            <label class="choice"><input type="radio" name="fix" value="refunded" /><span>Customer returned it: refund</span></label>
           </div>
           <label class="field">Reason (required)<textarea name="reason" required /></label>
           <p class="small">Cash sales: give the money back from the tin. Card sales: refund on the EFTPOS machine first.</p>
@@ -855,7 +540,11 @@ desk.post('/fix-sale', async (c) => {
   if (!pp || !can(c, 'sales.fix', pp)) return c.redirect('/desk/fix-sale');
   const sale = await db.prepare(`SELECT * FROM sales WHERE id = ? AND status = 'ok'`).bind(Number(f.sale)).first<any>();
   if (!sale || !f.reason) return c.redirect(withMsg('/desk/fix-sale', 'Choose a sale and give a reason.'));
+  // A gift voucher sold in this sale that has already been spent can't simply be refunded.
+  const spent = await db.prepare('SELECT code FROM vouchers WHERE sold_sale_id = ? AND balance_cents < value_cents').bind(sale.id).first<{ code: string }>();
+  if (spent) return c.redirect(withMsg('/desk/fix-sale', `Voucher ${spent.code} from this sale has already been used, so it can't be refunded here. Please ask the treasurer.`));
   const status = f.fix === 'refunded' ? 'refunded' : 'voided';
+  const paidLines = (await db.prepare(`SELECT l.description FROM sale_lines l WHERE l.sale_id = ? AND EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)`).bind(sale.id).all<{ description: string }>()).results ?? [];
   await db.prepare(`UPDATE sales SET status = ?, fixed_by = ?, fix_reason = ?, fixed_at = datetime('now') WHERE id = ?`).bind(status, pp.id, f.reason, sale.id).run();
   // Put stock back and reverse cash
   const lines = (await db.prepare('SELECT item_id, qty FROM sale_lines WHERE sale_id = ?').bind(sale.id).all<any>()).results ?? [];
@@ -864,6 +553,16 @@ desk.post('/fix-sale', async (c) => {
   if (cashPart > 0 && (sale.method === 'cash' || sale.method === 'mixed')) await addCash(db, { kind: 'refund', amount: -cashPart, ref: `sale ${sale.id}`, note: f.reason, personId: pp.id, deviceId: c.get('device')!.id });
   if (sale.voucher_code && sale.voucher_cents) await db.prepare('UPDATE vouchers SET balance_cents = balance_cents + ? WHERE code = ?').bind(sale.voucher_cents, sale.voucher_code).run();
   await db.prepare('UPDATE vouchers SET balance_cents = 0 WHERE sold_sale_id = ?').bind(sale.id).run();
+  const memberPays = (await db.prepare('SELECT id FROM membership_payments WHERE sale_id = ? AND reversed_at IS NULL').bind(sale.id).all<{ id: number }>()).results ?? [];
+  for (const mp of memberPays) await reversePayment(db, mp.id, pp.id, `sale ${sale.id} ${status}: ${f.reason}`);
+  // Workshop places paid in this sale are no longer paid (the booking stays, so the person can pay another way).
+  await db.prepare('UPDATE workshop_bookings SET paid = 0, sale_id = NULL WHERE sale_id = ?').bind(sale.id).run();
+  if (paidLines.length) {
+    const st = c.get('settings');
+    const { sendEmail } = await import('../lib/email');
+    await sendEmail(c.env, st, await recipientsFor(db, st.alerts.banking), `Sale ${status} after the artist was paid`,
+      `${pp.name} ${status} sale ${sale.id} (${money(sale.total_cents)}). Reason: ${f.reason}\n\nThe artist had already been paid for: ${paidLines.map((l) => l.description).join(', ')}. You may need to recover that amount from the artist.`);
+  }
   await audit(db, { personId: pp.id, deviceId: c.get('device')!.id, action: `sale.${status}`, entity: 'sale', entityId: sale.id, before: sale, after: { status, reason: f.reason } });
   clearPinCookie(c);
   return render(c, 'Sale corrected', <TabletShell title="Fix a sale"><Done title="Sale corrected" text="The original sale is kept and marked as changed, with your name and reason. Stock and the cash tin have been adjusted."><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done></TabletShell>);
@@ -884,7 +583,7 @@ desk.get('/banking', async (c) => {
           <span class="eyebrow">Step 2 of 2</span>
           <h1>Confirm you've taken {money(amount)} out of the tin</h1>
           <div class="panel stack"><div class="row" style="justify-content:space-between"><span>Taken by</span><b>{c.get('pinPerson')?.name}</b></div><div class="row" style="justify-content:space-between"><span>Left in tin</span><b>{money(left)}</b></div></div>
-          <p class="small muted">This is recorded in the takings log and the committee is notified. It can't be edited afterwards — only reversed by another entry.</p>
+          <p class="small muted">This is recorded in the takings log and the committee is notified. It can't be edited afterwards, only reversed by another entry.</p>
           <input type="hidden" name="amount" value={(amount / 100).toFixed(2)} /><input type="hidden" name="ref" value={c.req.query('ref') ?? ''} />
           <div class="grid2"><a class="btn btn-big" href="/desk/banking">Go back</a><button class="btn btn-primary btn-big">Yes, record it</button></div>
         </form></div>

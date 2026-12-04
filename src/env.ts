@@ -37,7 +37,8 @@ export type Variables = {
   settings: Settings;
   person: Person | null;       // signed-in person (phone / committee pages)
   device: Device | null;       // registered gallery tablet
-  deskPerson: Person | null;   // who tapped their name on the tablet
+  deskPerson: Person | null;   // the most recent person to join the shift on this tablet (for small things like tips)
+  onShift: Person[];           // everyone currently on shift on this tablet, in the order they arrived
   pinPerson: Person | null;    // committee/treasurer verified by PIN on the tablet (short-lived)
   demo: boolean;
 };

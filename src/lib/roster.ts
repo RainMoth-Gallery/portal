@@ -1,5 +1,6 @@
 import type { Settings, ShiftDef } from './defaults';
 import { addDays, daysBetween, today, weekday } from './time';
+import { volunteerBlocked } from './membership';
 
 export type SlotPerson = { id: number; name: string; signupId: number; source: string };
 export type Slot = {
@@ -37,7 +38,10 @@ export async function materialiseRegulars(db: D1Database, settings: Settings) {
   const regs = await db.prepare('SELECT id, person_id, weekday, slot, every_weeks, anchor_date FROM regular_shifts WHERE active = 1').all<{
     id: number; person_id: number; weekday: number; slot: string; every_weeks: number; anchor_date: string;
   }>();
+  const blockedCache = new Map<number, boolean>();
   for (const r of regs.results ?? []) {
+    if (!blockedCache.has(r.person_id)) blockedCache.set(r.person_id, !!(await volunteerBlocked(db, settings, r.person_id)));
+    if (blockedCache.get(r.person_id)) continue; // lapsed members' regular shifts pause until they renew
     for (let d = from; d <= to; d = addDays(d, 1)) {
       if (weekday(d) !== r.weekday) continue;
       const weeks = Math.floor(daysBetween(r.anchor_date, d) / 7);
@@ -94,6 +98,8 @@ export async function canSignUp(db: D1Database, settings: Settings, personId: nu
   const def = shiftsForDate(settings, date).find((s) => s.id === slotId);
   if (!def) return { ok: false, reason: 'The gallery isn’t open then.' };
   if (await closureFor(db, date)) return { ok: false, reason: 'The gallery is closed that day.' };
+  const blocked = await volunteerBlocked(db, settings, personId);
+  if (blocked) return { ok: false, reason: blocked };
   const rows = await db.prepare('SELECT s.person_id, p.inducted FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.date = ? AND s.slot = ?').bind(date, slotId).all<{ person_id: number; inducted: number }>();
   const list = rows.results ?? [];
   if (list.some((r) => r.person_id === personId)) return { ok: false, reason: 'You’re already on that shift.' };

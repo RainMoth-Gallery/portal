@@ -54,7 +54,9 @@ export function monthName(date: string): string {
 export function prettyDate(date: string, long = false): string {
   const d = Number(date.slice(8, 10));
   const m = MONTHS[Number(date.slice(5, 7)) - 1];
-  return long ? `${DAYS[weekday(date)]} ${d} ${m}` : `${DAYS_SHORT[weekday(date)]} ${d} ${m.slice(0, 3)}`;
+  // Show the year only when it isn't this year (e.g. membership dates), so roster dates stay short.
+  const y = date.slice(0, 4) !== String(new Date().getUTCFullYear()) ? ` ${date.slice(0, 4)}` : '';
+  return long ? `${DAYS[weekday(date)]} ${d} ${m}${y}` : `${DAYS_SHORT[weekday(date)]} ${d} ${m.slice(0, 3)}${y}`;
 }
 
 /** "10:00" -> "10am", "13:30" -> "1:30pm" */

@@ -1,22 +1,34 @@
 /** @jsxImportSource hono/jsx */
 // Pieces used by both the phone and the tablet: messages and guides.
 import type { Context } from 'hono';
-import type { AppEnv } from '../env';
+import type { AppEnv, Person } from '../env';
 import { form, withMsg } from '../lib/page';
 import { Pill } from '../views/ui';
 import { prettyStamp } from '../lib/time';
 import { audit } from '../lib/audit';
 import { sendTemplate, recipientsFor } from '../lib/email';
 import { fetchDocHtml, googleConfigured } from '../lib/google';
-import { can } from '../lib/auth';
+import { can, getPerson } from '../lib/auth';
+
+/** Add a query string to a path that may already have one. */
+export function withQuery(path: string, q: string): string {
+  if (!q) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}${q}`;
+}
 
 type C = Context<AppEnv>;
 
 // ---------- Messages ----------
 type Msg = { id: number; audience: string; body: string; author_id: number; author: string; created_at: string; edited_at: string | null };
 
-export async function MessageList({ c, tab, base, compact = false, authorId }: { c: C; tab: 'shift' | 'committee'; base: string; compact?: boolean; authorId?: number }) {
-  const me = authorId ?? c.get('person')?.id ?? c.get('deskPerson')?.id ?? 0;
+/**
+ * The message list. On the tablet, `reader` is the volunteer who picked their name ("Who's reading?"):
+ * read ticks, "You", edit/delete and posting are all theirs. `query` (e.g. "as=3") is kept on every link and form.
+ */
+export async function MessageList({ c, tab, base, compact = false, authorId, reader, query = '' }: { c: C; tab: 'shift' | 'committee'; base: string; compact?: boolean; authorId?: number; reader?: Person; query?: string }) {
+  const me = reader?.id ?? authorId ?? c.get('person')?.id ?? 0;
+  const asField = query ? Object.fromEntries(new URLSearchParams(query)) : {};
+  const Hidden = () => <>{Object.entries(asField).map(([k, v]) => <input type="hidden" name={k} value={v} />)}</>;
   const tz = c.get('settings').gallery.timezone;
   const audienceSql = tab === 'committee' ? `m.audience = 'committee'` : `m.audience IN ('shift','volunteers')`;
   const rows = (await c.env.DB.prepare(`SELECT m.id, m.audience, m.body, m.author_id, p.name AS author, m.created_at, m.edited_at FROM messages m JOIN people p ON p.id = m.author_id
@@ -24,12 +36,12 @@ export async function MessageList({ c, tab, base, compact = false, authorId }: {
   const counts = (await c.env.DB.prepare(`SELECT SUM(audience IN ('shift','volunteers')) AS shift, SUM(audience = 'committee') AS committee FROM messages WHERE deleted_at IS NULL AND done_at IS NULL`).first<{ shift: number; committee: number }>()) ?? { shift: 0, committee: 0 };
   // Mark as read
   for (const r of rows) if (me) await c.env.DB.prepare('INSERT OR IGNORE INTO message_reads (message_id, person_id) VALUES (?, ?)').bind(r.id, me).run();
-  const isCommittee = can(c, 'committee.edit', c.get('person') ?? c.get('deskPerson'));
+  const isCommittee = can(c, 'committee.edit', reader ?? c.get('person'));
   return (
     <div class="stack">
       <div class="grid2">
-        <a class={`btn btn-sm ${tab === 'shift' ? 'btn-dark' : ''}`} href={`${base}?tab=shift`}>Shift notes ({counts.shift ?? 0})</a>
-        <a class={`btn btn-sm ${tab === 'committee' ? 'btn-dark' : ''}`} href={`${base}?tab=committee`}>Committee ({counts.committee ?? 0})</a>
+        <a class={`btn btn-sm ${tab === 'shift' ? 'btn-dark' : ''}`} href={withQuery(`${base}?tab=shift`, query)}>Shift notes ({counts.shift ?? 0})</a>
+        <a class={`btn btn-sm ${tab === 'committee' ? 'btn-dark' : ''}`} href={withQuery(`${base}?tab=committee`, query)}>Committee ({counts.committee ?? 0})</a>
       </div>
       {rows.length === 0 ? <p class="muted">No messages here.</p> : null}
       {rows.map((m) => {
@@ -47,19 +59,21 @@ export async function MessageList({ c, tab, base, compact = false, authorId }: {
                 <>
                   <details><summary class="btn btn-sm">Edit</summary>
                     <form method="post" action={`${base}/${m.id}/edit`} class="stack" style="margin-top:8px">
+                      <Hidden />
                       <textarea name="body" required>{m.body}</textarea><button class="btn btn-sm btn-primary">Save changes</button>
                     </form>
                   </details>
-                  <form method="post" action={`${base}/${m.id}/delete`}><button class="btn btn-sm btn-danger">Delete</button></form>
+                  <form method="post" action={`${base}/${m.id}/delete`}><Hidden /><button class="btn btn-sm btn-danger">Delete</button></form>
                 </>
               ) : null}
-              <form method="post" action={`${base}/${m.id}/done`}><button class="btn btn-sm" style="background:var(--cream);border-color:var(--cream)">Mark as done</button></form>
+              <form method="post" action={`${base}/${m.id}/done`}><Hidden /><button class="btn btn-sm" style="background:var(--cream);border-color:var(--cream)">Mark as done</button></form>
             </div>
           </article>
         );
       })}
       <form method="post" action={base} class={compact ? 'card stack' : 'panel stack'}>
-        <h2>Leave a message</h2>
+        <Hidden />
+        <h2>Leave a message{reader ? <small class="muted" style="font-weight:400">, from {reader.name}</small> : null}</h2>
         <fieldset style="border:0;padding:0;margin:0" class="stack">
           <legend class="field" style="font-weight:500">Who is it for?</legend>
           <div class="choices" style="grid-template-columns:repeat(2,minmax(0,1fr))">
@@ -86,14 +100,14 @@ export async function postMessage(c: C, authorId: number, base: string) {
     const author = await c.env.DB.prepare('SELECT name FROM people WHERE id = ?').bind(authorId).first<{ name: string }>();
     await sendTemplate(c.env, s, await recipientsFor(c.env.DB, s.alerts.committee_messages), 'committee_flag', { name: author?.name ?? '', body: f.body });
   }
-  return c.redirect(withMsg(`${base}?tab=${audience === 'committee' ? 'committee' : 'shift'}`, 'Message posted.'));
+  return c.redirect(withMsg(withQuery(base, `tab=${audience === 'committee' ? 'committee' : 'shift'}`), 'Message posted.'));
 }
 
 async function canChange(c: C, id: number, personId: number): Promise<boolean> {
   const m = await c.env.DB.prepare('SELECT author_id FROM messages WHERE id = ?').bind(id).first<{ author_id: number }>();
   if (!m) return false;
   if (m.author_id === personId) return true;
-  return can(c, 'committee.edit', c.get('person') ?? c.get('deskPerson'));
+  return can(c, 'committee.edit', await getPerson(c.env.DB, personId));
 }
 
 export async function editMessage(c: C, personId: number, base: string) {

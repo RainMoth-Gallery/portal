@@ -9,7 +9,12 @@ import { addDays, today, prettyDate, prettyTime, monthName, prettyStamp, weekday
 import { audit } from '../lib/audit';
 import { sendTemplate, recipientsFor } from '../lib/email';
 import { tipHidden } from './auth';
+import { volunteerBlocked, personStatus, quote, STATUS_LABEL, GOOD_STANDING, howToPay, lapseDate } from '../lib/membership';
+import { createMember } from './members';
+import { money } from '../lib/money';
+import { sendTemplate as sendTpl } from '../lib/email';
 import { mustReadCount, MessageList, postMessage, editMessage, deleteMessage, markDone, guidesFor, ackGuide, guideBody } from './shared';
+import { ContactsList } from './contacts';
 
 export const phone = new Hono<AppEnv>();
 phone.use('*', requireSignIn);
@@ -26,6 +31,8 @@ phone.get('/', async (c) => {
   const openCount = roster.flatMap((d) => d.slots).filter((x) => x.open > 0).length;
   const unreadMsgs = (await db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE deleted_at IS NULL AND done_at IS NULL AND author_id != ? AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.person_id = ?)`).bind(p.id, p.id).first<{ n: number }>())?.n ?? 0;
   const mustRead = await mustReadCount(db, p.id);
+  const mem = await personStatus(db, s, p);
+  const memOk = !!mem.status && GOOD_STANDING.includes(mem.status);
   return render(c, 'Home', (
     <PhoneShell label="Volunteers" footer={<>Need help? Call the roster coordinator {s.gallery.coordinator_phone || ''}</>}>
       <div class="row" style="justify-content:space-between">
@@ -38,12 +45,14 @@ phone.get('/', async (c) => {
       ) : null}
       <a class="tile tile-red" href="/my-shifts"><span><b>My shifts</b><small>See, swap or drop your upcoming shifts</small></span></a>
       <a class="tile tile-mustard" href="/roster"><span><b>Pick up a shift</b><small>{openCount} shift{openCount === 1 ? '' : 's'} still need someone</small></span></a>
-      <Tip id="phone-pickup" title="Pick up a shift from home" text="Yellow shifts still need someone. Tap one to put your name down — no need to come in." hidden={tipHidden(c, 'phone-pickup')} back="/" />
+      <Tip id="phone-pickup" title="Pick up a shift from home" text="Yellow shifts still need someone. Tap one to put your name down. No need to come in." hidden={tipHidden(c, 'phone-pickup')} back="/" />
       <a class="tile tile-outline-red" href="/messages"><span class="grow"><b>Messages</b><small>Shift notes and the committee</small></span>{unreadMsgs ? <span class="badge" aria-label={`${unreadMsgs} new`}>{unreadMsgs}</span> : null}</a>
       <div class="grid2">
         <a class="btn" href="/guides">How do I…? {mustRead ? <span class="badge" aria-label={`${mustRead} must-read`}>{mustRead}</span> : null}</a>
         <a class="btn" href="/roster?all=1">Gallery calendar</a>
       </div>
+      <a class="btn" href="/contacts">Contacts</a>
+      <a class={`tile ${memOk && mem.status !== 'overdue' ? 'tile-outline-red' : 'tile-red'}`} href="/membership"><span><b>Membership</b><small>{mem.status ? `${STATUS_LABEL[mem.status]}${mem.member?.paid_until && !mem.member.honorary ? ` · paid until ${prettyDate(mem.member.paid_until)}` : ''}` : 'Not a member yet? Join here'}</small></span></a>
       {can(c, 'committee.view') ? <a class="btn btn-dark" href="/committee">Committee</a> : null}
       {can(c, 'artist.self') ? <a class="btn" href="/artist">My artwork</a> : null}
       <p class="small muted center">Sales, visitors and shift checklists are on the front desk tablet.</p>
@@ -84,7 +93,7 @@ phone.get('/roster', async (c) => {
             <b>Take it ›</b>
           </a>
         ) : (
-          <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || '—'}</span></div>
+          <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || 'Nobody yet'}</span></div>
         ),
       )}
       <p class="small muted center">Yellow shifts still need a volunteer.</p>
@@ -251,21 +260,34 @@ phone.post('/swaps/:id/take', async (c) => {
   const p = c.get('person')!;
   const s = c.get('settings');
   const db = c.env.DB;
-  const w = await db.prepare(`SELECT w.id, w.signup_id, w.requested_by, s.date, s.slot FROM swap_requests w JOIN shift_signups s ON s.id = w.signup_id WHERE w.id = ? AND w.status = 'open'`).bind(Number(c.req.param('id'))).first<{ id: number; signup_id: number; requested_by: number; date: string; slot: string }>();
+  const w = await db.prepare(`SELECT w.id, w.signup_id, w.requested_by, s.date, s.slot, s.source FROM swap_requests w JOIN shift_signups s ON s.id = w.signup_id WHERE w.id = ? AND w.status = 'open'`).bind(Number(c.req.param('id'))).first<{ id: number; signup_id: number; requested_by: number; date: string; slot: string; source: string }>();
   if (!w) return c.redirect(withMsg('/my-shifts', 'Someone has already taken that shift.'));
+  if (w.date < today(s.gallery.timezone)) return c.redirect(withMsg('/my-shifts', 'That shift has already passed.'));
   const clash = await db.prepare('SELECT 1 FROM shift_signups WHERE date = ? AND slot = ? AND person_id = ?').bind(w.date, w.slot, p.id).first();
   if (clash) return c.redirect(withMsg('/my-shifts', 'You’re already on that shift.'));
+  const blocked = await volunteerBlocked(db, s, p.id);
+  if (blocked) return c.redirect(withMsg('/my-shifts', blocked));
+  // Same rule as picking up a shift: new volunteers need an experienced volunteer alongside them.
+  if (s.roster.require_induction_for_solo && !p.inducted) {
+    const others = await db.prepare(`SELECT p.inducted FROM shift_signups x JOIN people p ON p.id = x.person_id WHERE x.date = ? AND x.slot = ? AND x.id != ?`).bind(w.date, w.slot, w.signup_id).all<{ inducted: number }>();
+    if (!(others.results ?? []).some((o) => o.inducted)) return c.redirect(withMsg('/my-shifts', 'Until the committee signs you off, you can only take shifts where an experienced volunteer is also rostered.'));
+  }
   // Conditional update so two people can't take the same swap.
   const upd = await db.prepare(`UPDATE swap_requests SET status = 'taken', taken_by = ? WHERE id = ? AND status = 'open'`).bind(p.id, w.id).run();
   if (!upd.meta.changes) return c.redirect(withMsg('/my-shifts', 'Someone has just taken that shift.'));
   await db.prepare(`UPDATE shift_signups SET person_id = ?, source = 'swap' WHERE id = ?`).bind(p.id, w.signup_id).run();
+  // If it was the requester's regular shift, remember they're off that day so it isn't added back.
+  if (w.source === 'regular') {
+    const reg = await db.prepare('SELECT id FROM regular_shifts WHERE person_id = ? AND slot = ? AND weekday = ? AND active = 1').bind(w.requested_by, w.slot, weekday(w.date)).first<{ id: number }>();
+    if (reg) await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, w.date).run();
+  }
   await audit(db, { personId: p.id, action: 'roster.swap', entity: 'swap_request', entityId: w.id, after: { from: w.requested_by, to: p.id } });
   const req = await db.prepare('SELECT email, name FROM people WHERE id = ?').bind(w.requested_by).first<{ email: string; name: string }>();
   if (req?.email) {
     const { sendEmail } = await import('../lib/email');
     await sendEmail(c.env, s, req.email, `${p.name} took your shift`, `Hi ${req.name},\n\n${p.name} has taken your shift on ${prettyDate(w.date, true)}. You're free that day.`);
   }
-  return c.redirect(withMsg('/my-shifts', `Thank you — ${prettyDate(w.date)} is now yours.`));
+  return c.redirect(withMsg('/my-shifts', `${prettyDate(w.date)} is now yours.`));
 });
 
 phone.post('/my-shifts/regular', async (c) => {
@@ -307,6 +329,61 @@ phone.post('/my-shifts/away/:id/delete', async (c) => {
   return c.redirect('/my-shifts');
 });
 
+// ---------- Membership ----------
+phone.get('/membership', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const now = today(s.gallery.timezone);
+  const { member: m, status } = await personStatus(c.env.DB, s, p);
+  const q = m ? quote(s, m, now) : null;
+  return render(c, 'Membership', (
+    <PhoneShell label="Membership" back="/">
+      <Flash msg={msg(c)} />
+      {m && status ? <>
+        <div class="panel stack">
+          <span class="eyebrow" style="color:var(--olive)">Member {m.member_no}</span>
+          <b style="font-size:22px">{STATUS_LABEL[status]}</b>
+          {m.honorary ? <p>Thank you for your outstanding service to the arts.</p> : m.paid_until ? <p>Paid until {prettyDate(m.paid_until, true)}.{status === 'overdue' ? ` Membership ends on ${prettyDate(lapseDate(m.paid_until, s.membership.grace_months), true)} if it isn't renewed.` : ''}</p> : null}
+        </div>
+        {!m.honorary && q && !m.ended_at && !m.declined_at ? (
+          <div class="card stack">
+            <h2>{m.paid_until ? 'Renew' : 'Pay your subscription'}</h2>
+            <p><b style="font-size:22px">{money(q.amount)}</b> covers {prettyDate(q.from)} – {prettyDate(q.to, true)}{q.proRata ? ` (${q.months} months)` : ''}.</p>
+            <p style="white-space:pre-line">{howToPay(s, m.member_no)}</p>
+            <p class="small muted">Use your member number {m.member_no} as the reference so the treasurer can match it.</p>
+          </div>
+        ) : null}
+        {m.ended_at || m.declined_at ? <p>Please talk to the committee about your membership.</p> : null}
+      </> : (
+        <form method="post" action="/membership/join" class="stack">
+          <h1>Join the Arts Centre</h1>
+          <p>{s.membership.join_note}</p>
+          <label class="field">Name<input name="name" value={p.name} required /></label>
+          <label class="field">Address<input name="address" autocomplete="street-address" /></label>
+          <label class="field">Town<input name="town" required autocomplete="address-level2" /></label>
+          <label class="field">Type<select name="type">{s.membership.types.map((t) => <option value={t.id}>{t.name}, {money(t.fee_cents)} a year</option>)}</select></label>
+          <p class="small muted">If you join part-way through the year you pay for the months left.</p>
+          <button class="btn btn-primary btn-big">Apply to join</button>
+        </form>
+      )}
+    </PhoneShell>
+  ));
+});
+
+phone.post('/membership/join', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const f = await form(c);
+  const existing = await personStatus(c.env.DB, s, p);
+  if (existing.member) return c.redirect('/membership');
+  if (!f.name || !f.town) return c.redirect(withMsg('/membership', 'Please give your name and town.'));
+  const m = await createMember(c, { ...f, email: p.email ?? '', phone: p.phone ?? '' }, p.id, 'portal');
+  await c.env.DB.prepare('UPDATE members SET person_id = ? WHERE id = ?').bind(p.id, m.id).run();
+  const q = quote(s, m, today(s.gallery.timezone));
+  if (p.email) await sendTpl(c.env, s, p.email, 'membership_received', { name: m.name.split(' ')[0], member_no: m.member_no, amount: money(q.amount), until: prettyDate(q.to, true), how_to_pay: howToPay(s, m.member_no) });
+  return c.redirect(withMsg('/membership', `Your member number is ${m.member_no}. The committee will approve your application at its next meeting.`));
+});
+
 // ---------- Messages (phone) ----------
 phone.get('/messages', async (c) => {
   const tab = c.req.query('tab') === 'committee' ? 'committee' : 'shift';
@@ -323,6 +400,13 @@ phone.post('/messages/:id/delete', async (c) => deleteMessage(c, c.get('person')
 phone.post('/messages/:id/done', async (c) => markDone(c, c.get('person')!.id, '/messages'));
 
 // ---------- Guides ----------
+phone.get('/contacts', async (c) => render(c, 'Contacts', (
+  <PhoneShell label="Contacts" back="/">
+    <h1>Contacts</h1>
+    <ContactsList c={c} base="/contacts" />
+  </PhoneShell>
+)));
+
 phone.get('/guides', async (c) => {
   const p = c.get('person')!;
   const s = c.get('settings');

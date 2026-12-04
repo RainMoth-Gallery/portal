@@ -22,7 +22,7 @@ auth.get('/sign-in', (c) => {
         <Flash msg={msg(c)} kind="info" />
         <form method="post" action="/sign-in" class="stack">
           <input type="hidden" name="next" value={c.req.query('next') ?? '/'} />
-          <label class="field">Your email address<input type="email" name="email" inputmode="email" autocomplete="email" required placeholder="name@example.com" /></label>
+          <label class="field">Your email address<input type="email" id="email" name="email" inputmode="email" autocomplete="email" required placeholder="name@example.com" /></label>
           <button class="btn btn-primary btn-big">Email me a sign-in link</button>
         </form>
       </div>
@@ -69,6 +69,59 @@ auth.post('/sign-out', async (c) => {
   await endSession(c);
   return c.redirect('/sign-in');
 });
+
+// ---- Join the Arts Centre (public page — rainmoth.org can link here) ----
+auth.get('/join', (c) => {
+  const s = c.get('settings');
+  return render(c, 'Join the Arts Centre', (
+    <PhoneShell label="Membership" footer={<>{s.gallery.organisation}</>}>
+      <h1>Join the Arts Centre</h1>
+      <p>{s.membership.join_note}</p>
+      <Flash msg={msg(c)} kind="warn" />
+      <form method="post" action="/join" class="stack">
+        <label class="field">Name<input name="name" required autocomplete="name" /></label>
+        <label class="field">Email<input type="email" name="email" required autocomplete="email" /></label>
+        <label class="field">Phone<input name="phone" inputmode="tel" autocomplete="tel" /></label>
+        <label class="field">Address<input name="address" autocomplete="street-address" /></label>
+        <label class="field">Town<input name="town" required autocomplete="address-level2" /></label>
+        <label class="field">Membership<select name="type">{s.membership.types.map((t) => <option value={t.id}>{t.name}, ${(t.fee_cents / 100).toFixed(2)} a year</option>)}</select></label>
+        <div aria-hidden="true" style="position:absolute;left:-5000px"><label>Leave empty<input name="website_url_confirm" tabindex={-1} autocomplete="off" /></label></div>
+        <p class="small muted">If you join part-way through the year you pay only for the months left. We'll email you how to pay.</p>
+        <button class="btn btn-primary btn-big">Apply to join</button>
+      </form>
+    </PhoneShell>
+  ));
+});
+
+auth.post('/join', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const f = await form(c);
+  if (f.website_url_confirm) return c.redirect('/join/thanks'); // spam trap
+  const email = (f.email ?? '').toLowerCase();
+  if (!f.name || !f.town || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return c.redirect('/join?msg=' + encodeURIComponent('Please fill in your name, email and town.'));
+  const recent = await db.prepare(`SELECT COUNT(*) AS n FROM members WHERE email = ? AND applied_at > datetime('now', '-1 day')`).bind(email).first<{ n: number }>();
+  if ((recent?.n ?? 0) > 0) return c.redirect('/join/thanks');
+  const { createMember } = await import('./members');
+  const { quote, howToPay } = await import('../lib/membership');
+  const { today, prettyDate } = await import('../lib/time');
+  const m = await createMember(c, { ...f, email }, null, 'website');
+  const q = quote(s, m, today(s.gallery.timezone));
+  await sendTemplate(c.env, s, email, 'membership_received', { name: m.name.split(' ')[0], member_no: m.member_no, amount: `$${(q.amount / 100).toFixed(2)}`, until: prettyDate(q.to, true), how_to_pay: howToPay(s, m.member_no) });
+  return c.redirect('/join/thanks');
+});
+
+auth.get('/join/thanks', (c) =>
+  render(c, 'Thank you', (
+    <PhoneShell label="Membership">
+      <div class="stack-lg center" style="padding-top:40px">
+        <div class="done-icon" aria-hidden="true">✓</div>
+        <h1>Thank you</h1>
+        <p>We've emailed you your member number and how to pay. The committee approves new members at its next meeting.</p>
+      </div>
+    </PhoneShell>
+  )),
+);
 
 // ---- Registering the gallery tablet ----
 // A committee member creates a one-time code on the Volunteers page, then types it on the tablet.
@@ -121,7 +174,8 @@ auth.post('/tips/:id', async (c) => {
     later.add(id);
     setCookie(c, 'rm_tips_later', [...later].join(','), { path: '/', httpOnly: true, sameSite: 'Lax' }); // browser-session cookie
   }
-  return c.redirect(f.back?.startsWith('/') ? f.back : '/');
+  const back = c.req.query('back') ?? f.back;
+  return c.redirect(back?.startsWith('/') && !back.startsWith('//') ? back : '/');
 });
 
 /** Should a tip be hidden for this person/browser? */

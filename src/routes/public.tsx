@@ -93,6 +93,6 @@ publicApi.post('/apply', async (c) => {
   await db.prepare('INSERT INTO applications (call_id, name, email, phone, town, website, medium, works_count, price_range, statement, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
     .bind(call.id, name, email, str('phone') || null, str('town') || null, /^https?:\/\//.test(str('website')) ? str('website') : null, str('medium') || null, str('works_count') || null, str('price_range') || null, str('statement') || null, JSON.stringify(keys)).run();
   await sendTemplate(c.env, s, email, 'application_received', { name, call: call.title });
-  await sendEmail(c.env, s, await recipientsFor(db, s.alerts.applications), `New application: ${name} — ${call.title}`, `${name} has applied for ${call.title}.\n\nReview it: ${c.env.BASE_URL}/committee/applications?call=${call.id}`);
-  return reply(true, 'Thank you — your application has been received. We have emailed you a confirmation.');
+  await sendEmail(c.env, s, await recipientsFor(db, s.alerts.applications), `New application: ${name}, ${call.title}`, `${name} has applied for ${call.title}.\n\nReview it: ${c.env.BASE_URL}/committee/applications?call=${call.id}`);
+  return reply(true, 'Thank you, your application has been received. We have emailed you a confirmation.');
 });

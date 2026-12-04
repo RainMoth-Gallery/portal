@@ -10,7 +10,7 @@ export function toCents(input: unknown): number | null {
 }
 
 export function money(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return '—';
+  if (cents === null || cents === undefined) return '';
   const sign = cents < 0 ? '-' : '';
   const abs = Math.abs(cents);
   return `${sign}$${Math.floor(abs / 100).toLocaleString('en-AU')}.${String(abs % 100).padStart(2, '0')}`;
@@ -18,13 +18,15 @@ export function money(cents: number | null | undefined): string {
 
 /** Likely notes a customer hands over for a total: exact, then the next round amounts. */
 export function likelyTendered(totalCents: number): number[] {
+  // The exact amount, then what people really hand over: the total rounded up to the next
+  // $5, $10, $20, $50 or $100 (Australian notes). At most 4, so they fit on one line.
+  // e.g. $85 → $85, $90, $100 · $12.30 → $12.30, $15, $20, $50 · $47 → $47, $50, $60, $100
   const out = new Set<number>([totalCents]);
   for (const step of [500, 1000, 2000, 5000, 10000]) {
     const v = Math.ceil(totalCents / step) * step;
     if (v > totalCents) out.add(v);
   }
-  out.add(Math.max(20000, Math.ceil(totalCents / 10000) * 10000 + 10000));
-  return [...out].sort((a, b) => a - b).slice(0, 6);
+  return [...out].sort((a, b) => a - b).slice(0, 4);
 }
 
 /** Artist share of a sale after commission. */
