@@ -9,6 +9,7 @@ import { sendTemplate } from '../lib/email';
 import { randomToken, randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
 import { audit } from '../lib/audit';
+import { ownInductionStepsLeft } from './shared';
 
 export const auth = new Hono<AppEnv>();
 
@@ -62,7 +63,10 @@ auth.get('/sign-in/:token', async (c) => {
   const safeNext = next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : null;
   const roles: string[] = JSON.parse(p?.roles ?? '[]');
   if (roles.length === 1 && roles[0] === 'artist') return c.redirect('/artist');
-  return c.redirect(p && !p.inducted ? '/getting-started' : safeNext ?? '/');
+  // New volunteers start on Getting started only while they still have their own steps to do.
+  // After that they go home (or to the page their email link was for) like everyone else.
+  if (p && !p.inducted && (await ownInductionStepsLeft(c.env.DB, c.get('settings').induction.steps, pid))) return c.redirect('/getting-started');
+  return c.redirect(safeNext ?? '/');
 });
 
 auth.post('/sign-out', async (c) => {

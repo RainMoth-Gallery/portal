@@ -152,6 +152,17 @@ export async function mustReadCount(db: D1Database, personId: number): Promise<n
   return (await guidesFor(db, personId)).filter((g) => g.must_read && g.state !== 'read').length;
 }
 
+/** True while a new volunteer still has induction steps they can do themselves (their details, the must-read guides). */
+export async function ownInductionStepsLeft(db: D1Database, steps: { id: string }[], personId: number): Promise<boolean> {
+  const ids = new Set(steps.map((x) => x.id));
+  if (ids.has('details')) {
+    const done = await db.prepare(`SELECT 1 AS d FROM induction_steps WHERE person_id = ? AND step = 'details'`).bind(personId).first<{ d: number }>();
+    if (!done) return true;
+  }
+  if (ids.has('guides') && (await mustReadCount(db, personId)) > 0) return true;
+  return false;
+}
+
 export async function ackGuide(db: D1Database, guideId: number, personId: number) {
   const g = await db.prepare('SELECT version FROM guides WHERE id = ?').bind(guideId).first<{ version: number }>();
   if (!g) return;
