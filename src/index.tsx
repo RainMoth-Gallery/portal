@@ -15,6 +15,7 @@ import { members } from './routes/members';
 import { people, committeeSearch } from './routes/people';
 import { artist } from './routes/artist';
 import { phone } from './routes/phone';
+import { workshopsPublic } from './routes/workshops_public';
 import { runJobs } from './lib/jobs';
 
 const app = new Hono<AppEnv>();
@@ -72,6 +73,7 @@ app.route('/committee/people', people);
 app.route('/committee/search', committeeSearch);
 app.route('/committee', committee);
 app.route('/artist', artist);
+app.route('/workshops', workshopsPublic); // public sign-up pages, no sign-in
 app.route('/', phone); // last: its sign-in check covers everything not matched above
 
 app.notFound((c) => c.html('<!doctype html><link rel="stylesheet" href="/styles.css"><main class="center-page"><h1>Page not found</h1><a class="btn" href="/">Back to start</a></main>', 404));

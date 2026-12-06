@@ -192,7 +192,7 @@ async function cleanup(db: D1Database, s: Settings) {
   await db.prepare(`DELETE FROM visitor_entries WHERE at < datetime('now', ?)`).bind(months(s.privacy.visitors_months)).run();
   await db.prepare(`DELETE FROM reports WHERE kind = 'incident' AND created_at < datetime('now', ?)`).bind(months(s.privacy.incidents_months)).run();
   await db.prepare(`DELETE FROM applications WHERE status = 'declined' AND created_at < datetime('now', ?)`).bind(months(s.privacy.applications_months)).run();
-  await db.prepare(`UPDATE workshop_bookings SET phone = NULL, guardian = NULL, notes = NULL WHERE workshop_id IN (SELECT id FROM workshops WHERE children = 1 AND date < date('now', ?))`).bind(months(s.workshops.keep_children_details_months)).run();
+  await db.prepare(`UPDATE workshop_bookings SET phone = NULL, guardian = NULL, notes = NULL, email = NULL, age = NULL WHERE workshop_id IN (SELECT id FROM workshops WHERE children = 1 AND date < date('now', ?))`).bind(months(s.workshops.keep_children_details_months)).run();
   await db.prepare(`DELETE FROM login_tokens WHERE expires_at < datetime('now', '-1 day')`).run();
   await db.prepare(`DELETE FROM sessions WHERE expires_at < datetime('now')`).run();
   await db.prepare(`DELETE FROM device_setup_codes WHERE expires_at < datetime('now', '-1 day')`).run();
