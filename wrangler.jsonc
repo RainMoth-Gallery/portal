@@ -7,6 +7,13 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "./public", "binding": "ASSETS" },
+  // portal.rainmoth.org is the address for everyone (volunteers, artists, committee).
+  // volunteers.rainmoth.org still works: phones are sent on to portal.rainmoth.org, and the
+  // front desk tablet keeps using it so it stays registered.
+  "routes": [
+    { "pattern": "portal.rainmoth.org", "custom_domain": true },
+    { "pattern": "volunteers.rainmoth.org", "custom_domain": true }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
@@ -22,7 +29,7 @@
   ],
   "vars": {
     // Public address of the portal, used in emails. No trailing slash.
-    "BASE_URL": "https://volunteers.rainmoth.org",
+    "BASE_URL": "https://portal.rainmoth.org",
     // Optional fallback only. The Drive folder is normally chosen by the committee in
     // Settings › Google Drive and Sheets. Never Drive root.
     "GOOGLE_DRIVE_ROOT_FOLDER_ID": "",

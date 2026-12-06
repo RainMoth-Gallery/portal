@@ -128,7 +128,7 @@ export const DEFAULTS = {
     from_name: 'Rain Moth Gallery',
     from_address: 'volunteers@rainmoth.org',
     reply_to: 'volunteers@rainmoth.org',
-    sign_in: { subject: 'Your sign-in link', body: 'Hi {{name}},\n\nTap this link on the phone you want to use:\n{{link}}\n\nIt works once and expires in 15 minutes.' },
+    sign_in: { subject: '{{code}} is your Rain Moth sign-in code', body: 'Hi {{name}},\n\nYour sign-in code is {{code}}\n\nType it on the sign-in page, or tap this link:\n{{link}}\n\nThe code and link work once and expire in {{expires}}.' },
     welcome: { subject: 'Welcome to the Rain Moth volunteer portal', body: 'Hi {{name}},\n\nYou have been added to the Rain Moth volunteer portal. Sign in here:\n{{link}}' },
     empty_shifts: { subject: '{{count}} shifts need a volunteer in {{month}}', body: 'These shifts still need someone:\n\n{{list}}\n\nPick a shift: {{link}}' },
     urgent: { subject: 'URGENT: nobody on {{when}}', body: '{{shift}} has nobody rostered. Without a volunteer the gallery cannot open.\n\nI can do it: {{link}}' },

@@ -1,6 +1,43 @@
 /** @jsxImportSource hono/jsx */
 import type { Child, FC } from 'hono/jsx';
 import { raw } from 'hono/html';
+import { getContext } from 'hono/context-storage';
+import type { AppEnv } from '../env';
+import { permissionsOf } from '../lib/auth';
+
+// ---------- Areas: one person can be a volunteer, an artist and on the committee ----------
+export type Area = 'volunteer' | 'artist' | 'committee';
+export const AREA_HOME: Record<Area, string> = { volunteer: '/?area=volunteer', artist: '/artist', committee: '/committee' };
+const AREA_LABEL: Record<Area, string> = { volunteer: 'Volunteer', artist: 'My artwork', committee: 'Committee' };
+
+/** The areas the signed-in person can use, in menu order. */
+export function areasFor(perms: Set<string>): Area[] {
+  const out: Area[] = [];
+  if (perms.has('roster.self')) out.push('volunteer');
+  if (perms.has('artist.self')) out.push('artist');
+  if (perms.has('committee.view')) out.push('committee');
+  return out;
+}
+
+function myAreas(): Area[] {
+  try {
+    const c = getContext<AppEnv>();
+    return areasFor(permissionsOf(c.get('person'), c.get('settings')));
+  } catch {
+    return [];
+  }
+}
+
+/** Shown only to people with two or more areas. One tap moves between them. */
+export const AreaSwitch: FC<{ current: Area }> = ({ current }) => {
+  const areas = myAreas();
+  if (areas.length < 2) return null;
+  return (
+    <nav class="area-switch no-print" aria-label="Switch area">
+      {areas.map((a) => <a href={AREA_HOME[a]} aria-current={a === current ? 'page' : undefined}>{AREA_LABEL[a]}</a>)}
+    </nav>
+  );
+};
 
 export const Layout: FC<{ title: string; access?: AccessInfo | null; children?: Child }> = ({ title, access, children }) => (
   <>
@@ -10,8 +47,12 @@ export const Layout: FC<{ title: string; access?: AccessInfo | null; children?: 
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="robots" content="noindex" />
-        <title>{title} · Rain Moth volunteers</title>
+        <title>{title} · Rain Moth Gallery</title>
         <link rel="icon" href="/favicon.png" />
+        <link rel="manifest" href="/manifest.webmanifest" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <meta name="apple-mobile-web-app-title" content="Rain Moth" />
+        <meta name="theme-color" content="#8f2f22" />
         <link rel="stylesheet" href="/styles.css" />
       </head>
       <body>
@@ -40,12 +81,13 @@ export const Flash: FC<{ msg?: string | null; kind?: 'ok' | 'warn' | 'info' }> =
   msg ? <div class={`notice notice-${kind}`} role="status">{msg}</div> : null;
 
 // ---------- Phone ----------
-export const PhoneShell: FC<{ label: string; back?: string; footer?: Child; children?: Child }> = ({ label, back, footer, children }) => (
+export const PhoneShell: FC<{ label: string; back?: string; footer?: Child; area?: Area; children?: Child }> = ({ label, back, footer, area, children }) => (
   <div class="phone">
     <header class="phone-header">
       {back ? <a class="back" href={back} aria-label="Back">‹</a> : <img src="/logo.jpg" alt="Rain Moth Gallery" style="width:44px;height:44px;object-fit:contain" />}
       <span class="eyebrow">{label}</span>
     </header>
+    {area ? <AreaSwitch current={area} /> : null}
     <main class="phone-main">{children}</main>
     {footer ? <footer class="phone-footer">{footer}</footer> : null}
   </div>
@@ -121,7 +163,7 @@ export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; childr
           <nav aria-label="Committee sections">
             {COMMITTEE_NAV.map(([n, h]) => <a href={h} aria-current={n === active ? 'page' : undefined}>{n}</a>)}
           </nav>
-          <a class="btn btn-sm" href="/">My volunteer page</a>
+          <OtherAreas />
         </div>
         <div class="subnav">
           <div class="inner">
@@ -137,6 +179,12 @@ export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; childr
       <main class="page">{children}</main>
     </>
   );
+};
+
+/** Committee header: links to the person's other areas (volunteer, artwork). */
+const OtherAreas: FC = () => {
+  const others = myAreas().filter((a) => a !== 'committee');
+  return <span class="row" style="gap:8px">{others.map((a) => <a class="btn btn-sm" href={AREA_HOME[a]}>{a === 'volunteer' ? 'My volunteer page' : 'My artwork'}</a>)}</span>;
 };
 
 export const Pill: FC<{ color: 'red' | 'olive' | 'mustard' | 'cream' | 'grey' | 'dark'; children?: Child }> = ({ color, children }) => <span class={`pill pill-${color}`}>{children}</span>;

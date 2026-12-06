@@ -4,8 +4,10 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { CommitteeShell, Flash, Pill } from '../views/ui';
-import { requireSignIn, requirePerm, can } from '../lib/auth';
+import { CommitteeShell, Flash, Pill, areasFor } from '../views/ui';
+import { parsePrefs, OPTIONAL_EMAILS } from '../lib/email';
+import { EmailPrefsFields, prefsFromForm } from './phone';
+import { requireSignIn, requirePerm, can, permissionsOf, rowToPerson } from '../lib/auth';
 import { today, addDays, prettyDate, prettyStamp } from '../lib/time';
 import { money } from '../lib/money';
 import { audit } from '../lib/audit';
@@ -142,7 +144,7 @@ people.get('/:id{[0-9]+}', async (c) => {
   const db = c.env.DB;
   const tz = s.gallery.timezone;
   const id = Number(c.req.param('id'));
-  const p = await db.prepare('SELECT id, name, email, phone, roles, active, inducted, emergency_contact, last_seen_at, created_at, pin_hash IS NOT NULL AS has_pin FROM people WHERE id = ?').bind(id).first<any>();
+  const p = await db.prepare('SELECT id, name, email, phone, roles, active, inducted, emergency_contact, last_seen_at, created_at, email_prefs, pin_hash IS NOT NULL AS has_pin FROM people WHERE id = ?').bind(id).first<any>();
   if (!p) return c.notFound();
   const row = (await everyone(c)).find((r) => r.kind === 'person' && r.id === id)!;
   const roles: string[] = row.roles;
@@ -156,6 +158,7 @@ people.get('/:id{[0-9]+}', async (c) => {
       WHERE s.status = 'ok' AND i.artist_id = ? AND NOT EXISTS (SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value = l.id)`).bind(id).first<{ owed: number | null }>())?.owed ?? 0 : 0;
   const ed = manage(c);
   const back = `/committee/people/${id}`;
+  const areas = areasFor(permissionsOf(rowToPerson({ ...p, tips_hidden: '[]' }), s));
   return render(c, p.name, (
     <CommitteeShell active="People" tab="Everyone">
       <a class="btn-link" href="/committee/people">‹ Everyone</a>
@@ -211,7 +214,17 @@ people.get('/:id{[0-9]+}', async (c) => {
             <dt>Status</dt><dd>{p.active ? 'Can sign in' : 'Access removed'}</dd>
             <dt>Last seen</dt><dd>{p.last_seen_at ? prettyStamp(p.last_seen_at, tz) : 'Never signed in'}</dd>
             <dt>Tablet PIN</dt><dd>{p.has_pin ? 'Set' : 'Not set (only committee and treasurer need one)'}</dd>
+            <dt>Emails turned off</dt><dd>{(() => { const pr = parsePrefs(p.email_prefs); const off = OPTIONAL_EMAILS.filter((o) => pr[o.key] === false).map((o) => o.label); return off.length ? off.join(', ') : 'None'; })()}</dd>
           </dl>
+          {ed && p.email && areas.some((a) => a !== 'artist') ? (
+            <details class="card">
+              <summary><b>Change which emails they get</b></summary>
+              <form method="post" action={`/committee/people/${id}/emails`} class="stack" style="margin-top:12px">
+                <EmailPrefsFields prefs={parsePrefs(p.email_prefs)} areas={areas} />
+                <div><button class="btn btn-sm">Save email settings</button></div>
+              </form>
+            </details>
+          ) : null}
           {ed ? (
             <details class="card">
               <summary><b>Change roles, PIN or access</b></summary>
@@ -289,6 +302,18 @@ people.post('/:id{[0-9]+}/details', requirePerm('people.manage'), async (c) => {
 
 // ---------- Friends of the Rain Moth (newsletter list) ----------
 const SOURCE: Record<string, string> = { tablet: 'Gallery tablet', committee: 'Entered by committee' };
+
+people.post('/:id{[0-9]+}/emails', requirePerm('people.manage'), async (c) => {
+  const id = Number(c.req.param('id'));
+  const p = await c.env.DB.prepare('SELECT id, name, email, phone, roles, active, inducted, tips_hidden, email_prefs FROM people WHERE id = ?').bind(id).first<any>();
+  if (!p) return c.notFound();
+  const areas = areasFor(permissionsOf(rowToPerson(p), c.get('settings')));
+  const before = parsePrefs(p.email_prefs);
+  const after = prefsFromForm(await form(c), before, areas);
+  await c.env.DB.prepare('UPDATE people SET email_prefs = ? WHERE id = ?').bind(JSON.stringify(after), id).run();
+  await audit(c.env.DB, { personId: c.get('person')!.id, action: 'email_prefs.update', entity: 'person', entityId: id, before, after });
+  return c.redirect(withMsg(`/committee/people/${id}`, 'Email settings saved.'));
+});
 
 people.get('/friends', async (c) => {
   const s = c.get('settings');

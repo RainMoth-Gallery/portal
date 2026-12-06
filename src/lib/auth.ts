@@ -2,14 +2,16 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, Person, Device } from '../env';
 import { loadSettings } from './settings';
-import { sha256, hmac, randomToken, timingSafeEqual } from './crypto';
+import { sha256, hmac, randomToken, randomDigits, timingSafeEqual } from './crypto';
 import { isoIn, isoNow } from './time';
 import type { Settings } from './defaults';
 
 const SESSION_COOKIE = 'rm_session';
 const DEVICE_COOKIE = 'rm_device';
 const PIN_COOKIE = 'rm_pin';
-const SESSION_DAYS = 90;
+const SESSION_DAYS = 365; // renewed on use, so a phone stays signed in while it is used
+const EMAIL_COOKIE = 'rm_email'; // remembers the email address typed on this phone
+const CODE_TRIES = 5;
 const PIN_MINUTES = 10;
 
 type PersonRow = Omit<Person, 'roles' | 'tips_hidden'> & { roles: string; tips_hidden: string };
@@ -58,11 +60,19 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
   const sess = getCookie(c, SESSION_COOKIE);
   if (sess) {
     const row = await db
-      .prepare(`SELECT person_id FROM sessions WHERE id = ? AND expires_at > datetime('now')`)
+      .prepare(`SELECT person_id, expires_at FROM sessions WHERE id = ? AND expires_at > datetime('now')`)
       .bind(await sha256(sess))
-      .first<{ person_id: number }>();
+      .first<{ person_id: number; expires_at: string }>();
     const person = await getPerson(db, row?.person_id);
-    if (person?.active) c.set('person', person);
+    if (person?.active) {
+      c.set('person', person);
+      // Renew about once a month, so someone who uses the portal never has to sign in again.
+      if (row && row.expires_at < isoIn((SESSION_DAYS - 30) * 24 * 60)) {
+        await db.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?').bind(isoIn(SESSION_DAYS * 24 * 60), await sha256(sess)).run();
+        await db.prepare(`UPDATE people SET last_seen_at = datetime('now') WHERE id = ?`).bind(person.id).run();
+        setCookie(c, SESSION_COOKIE, sess, { httpOnly: true, secure: secureCookies(c), sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400 });
+      }
+    }
   }
 
   const dev = getCookie(c, DEVICE_COOKIE);
@@ -134,10 +144,44 @@ export async function endAllSessions(db: D1Database, personId: number) {
   await db.prepare('DELETE FROM sessions WHERE person_id = ?').bind(personId).run();
 }
 
-export async function createLoginToken(db: D1Database, personId: number, minutes = 15): Promise<string> {
+/** A sign-in link token plus a 6-digit code for the same sign-in. Either one works, once. */
+export async function createLoginToken(db: D1Database, personId: number, minutes = 15): Promise<{ token: string; code: string }> {
   const token = randomToken();
-  await db.prepare('INSERT INTO login_tokens (token_hash, person_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(token), personId, isoIn(minutes)).run();
-  return token;
+  const code = randomDigits(6);
+  await db
+    .prepare('INSERT INTO login_tokens (token_hash, person_id, expires_at, code_hash) VALUES (?, ?, ?, ?)')
+    .bind(await sha256(token), personId, isoIn(minutes), await sha256(`${personId}:${code}`))
+    .run();
+  return { token, code };
+}
+
+/** Check a typed sign-in code. Five wrong tries cancels that person's open codes. */
+export async function useLoginCode(db: D1Database, personId: number, code: string): Promise<'ok' | 'wrong' | 'none'> {
+  const open = (await db
+    .prepare(`SELECT token_hash, code_hash, tries FROM login_tokens WHERE person_id = ? AND used_at IS NULL AND code_hash IS NOT NULL AND expires_at > datetime('now')`)
+    .bind(personId)
+    .all<{ token_hash: string; code_hash: string; tries: number }>()).results ?? [];
+  if (!open.length) return 'none';
+  const h = await sha256(`${personId}:${code.replace(/\D/g, '')}`);
+  const hit = open.find((r) => timingSafeEqual(r.code_hash, h) && r.tries < CODE_TRIES);
+  if (hit) {
+    await db.prepare('UPDATE login_tokens SET used_at = ? WHERE token_hash = ?').bind(isoNow(), hit.token_hash).run();
+    return 'ok';
+  }
+  await db.prepare(`UPDATE login_tokens SET tries = tries + 1 WHERE person_id = ? AND used_at IS NULL`).bind(personId).run();
+  if (open.every((r) => r.tries + 1 >= CODE_TRIES)) {
+    await db.prepare(`UPDATE login_tokens SET used_at = ? WHERE person_id = ? AND used_at IS NULL`).bind(isoNow(), personId).run();
+    return 'none';
+  }
+  return 'wrong';
+}
+
+export function rememberEmail(c: Context<AppEnv>, email: string) {
+  setCookie(c, EMAIL_COOKIE, email, { httpOnly: true, secure: secureCookies(c), sameSite: 'Lax', path: '/', maxAge: 400 * 86400 });
+}
+
+export function rememberedEmail(c: Context<AppEnv>): string {
+  return getCookie(c, EMAIL_COOKIE) ?? '';
 }
 
 export async function useLoginToken(db: D1Database, token: string): Promise<number | null> {

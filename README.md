@@ -1,7 +1,8 @@
 # Rain Moth Gallery — Volunteer Portal
 
 The volunteer portal for Rain Moth Gallery (Waikerie Community Arts Centre Inc.).
-It runs at **volunteers.rainmoth.org** as its own Cloudflare Worker, separate from the
+It runs at **portal.rainmoth.org** (one sign-in for volunteers, artists and the committee) as its own
+Cloudflare Worker, separate from the
 public website (rainmoth.org, Astro + Pages CMS).
 
 - **Phones** (every volunteer): roster, my shifts, swaps, messages, guides.
@@ -82,7 +83,7 @@ npx wrangler r2 bucket create rainmoth-portal-uploads
 npm run db:migrate:remote
 ```
 
-In `wrangler.jsonc` set `BASE_URL` to `https://volunteers.rainmoth.org` and keep `DEMO_MODE` as `"false"`.
+In `wrangler.jsonc` set `BASE_URL` to `https://portal.rainmoth.org` and keep `DEMO_MODE` as `"false"`.
 
 Secrets:
 
@@ -96,8 +97,9 @@ npx wrangler secret put BANK_ENC_KEY
 npx wrangler secret put RESEND_API_KEY
 ```
 
-Deploy with `npm run deploy`, then in the Cloudflare dashboard add the custom domain
-`volunteers.rainmoth.org` to the Worker.
+Deploy with `npm run deploy`. The custom domains (`portal.rainmoth.org`, and the old
+`volunteers.rainmoth.org`, kept for the registered desk tablet) are in `wrangler.jsonc`, so the
+deploy connects them.
 
 ### 2. Email from volunteers@rainmoth.org
 

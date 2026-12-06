@@ -180,3 +180,31 @@ describe('receipts', () => {
     expect(t).toContain('is a gift to');
   });
 });
+
+import { areasFor } from '../src/views/ui';
+import { prefsFromForm } from '../src/routes/phone';
+import { permissionsOf } from '../src/lib/auth';
+
+describe('areas for people with more than one role', () => {
+  const person = (roles: string[]) => ({ id: 1, name: 'A', email: null, phone: null, roles, active: 1, inducted: 1, tips_hidden: [] });
+  it('volunteer, artist and committee get all three, in order', () => {
+    expect(areasFor(permissionsOf(person(['artist', 'committee', 'volunteer']), DEFAULTS as any))).toEqual(['volunteer', 'artist', 'committee']);
+  });
+  it('an artist only has one area', () => {
+    expect(areasFor(permissionsOf(person(['artist']), DEFAULTS as any))).toEqual(['artist']);
+  });
+});
+
+describe('email settings', () => {
+  it('unticked boxes turn emails off; ticked ones back on', () => {
+    const after = prefsFromForm({ pref_reminder: '1' }, { reminder: false, swap: true }, ['volunteer']);
+    expect(after.reminder).toBeUndefined();
+    expect(after.swap).toBe(false);
+    expect(after.urgent).toBe(false);
+  });
+  it('leaves committee emails alone when only volunteer ones are shown', () => {
+    const after = prefsFromForm({}, { weekly_digest: false }, ['volunteer']);
+    expect(after.weekly_digest).toBe(false);
+    expect(prefsFromForm({ pref_weekly_digest: '1' }, {}, ['committee']).weekly_digest).toBeUndefined();
+  });
+});

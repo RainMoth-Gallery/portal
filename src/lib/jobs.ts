@@ -71,7 +71,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
       const people = await allVolunteerEmails(db);
       for (const x of empty) {
         const shift = `${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}`;
-        await sendTemplate(env, s, people.map((p) => p.email), 'urgent', { when: `tomorrow (${prettyDate(tomorrow)})`, shift, link: link(`/roster/take?date=${tomorrow}&slot=${x.slot}`) });
+        await sendTemplate(env, s, people.map((p) => p.email), 'urgent', { when: `tomorrow (${prettyDate(tomorrow)})`, shift, link: link(`/roster/take?date=${tomorrow}&slot=${x.slot}`) }, { optional: 'urgent' });
       }
       log.push(`urgent ${empty.length}`);
     }
@@ -83,7 +83,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
     for (const x of day?.slots ?? []) {
       for (const p of x.people) {
         const person = await db.prepare('SELECT email FROM people WHERE id = ? AND active = 1').bind(p.id).first<{ email: string | null }>();
-        if (person?.email) await sendTemplate(env, s, person.email, 'reminder', { name: p.name.split(' ')[0], when: `tomorrow`, shift: `${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}` });
+        if (person?.email) await sendTemplate(env, s, person.email, 'reminder', { name: p.name.split(' ')[0], when: `tomorrow`, shift: `${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}` }, { optional: 'reminder' });
       }
     }
     log.push('reminders');
@@ -98,7 +98,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
       const empty = days.flatMap((d) => d.slots).filter((x) => x.open > 0);
       if (empty.length) {
         const list = empty.map((x) => `• ${prettyDate(x.date, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}`).join('\n');
-        await sendTemplate(env, s, (await allVolunteerEmails(db)).map((p) => p.email), 'empty_shifts', { count: empty.length, month: monthName(next), list, link: link('/roster') });
+        await sendTemplate(env, s, (await allVolunteerEmails(db)).map((p) => p.email), 'empty_shifts', { count: empty.length, month: monthName(next), list, link: link('/roster') }, { optional: 'empty_shifts' });
       }
       log.push(`monthly ${empty.length}`);
     }
@@ -115,7 +115,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
         const r = await db.prepare('SELECT version FROM guide_reads WHERE guide_id = ? AND person_id = ?').bind(g.id, p.id).first<{ version: number }>();
         if (!r || r.version < g.version) unread.push(g.title);
       }
-      if (unread.length) await sendTemplate(env, s, p.email, 'must_read', { title: unread.join(', '), link: link('/guides') });
+      if (unread.length) await sendTemplate(env, s, p.email, 'must_read', { title: unread.join(', '), link: link('/guides') }, { optional: 'must_read' });
     }
     log.push('mustread');
   }
@@ -140,7 +140,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
       })(),
       `Committee page: ${link('/committee')}`,
     ].filter(Boolean).join('\n\n');
-    await sendTemplate(env, s, await recipientsFor(db, ['committee']), 'weekly_digest', { digest });
+    await sendTemplate(env, s, await recipientsFor(db, ['committee']), 'weekly_digest', { digest }, { optional: 'weekly_digest' });
     log.push('digest');
   }
 

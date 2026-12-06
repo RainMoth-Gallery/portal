@@ -682,7 +682,7 @@ settingsRoutes.post('/:section', async (c) => {
       }
       if (notify) {
         const to = await recipientsFor(db, ['volunteer', 'committee']);
-        await sendTemplate(c.env, s, to, 'must_read', { title, link: `${c.env.BASE_URL}/guides` });
+        await sendTemplate(c.env, s, to, 'must_read', { title, link: `${c.env.BASE_URL}/guides` }, { optional: 'must_read' });
       }
       return c.redirect(withMsg('/committee/settings/guides', notify ? 'Saved. Volunteers have been emailed to read it.' : 'Saved.'));
     }

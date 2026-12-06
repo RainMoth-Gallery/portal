@@ -253,3 +253,13 @@ form:has(input[name=how]:checked) .hide-if-how-chosen { display: none !important
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; } dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
 @media (max-width: 760px) { .header-search input { width: 100%; } .header-search { flex: 1 1 100%; } .subnav .inner { padding: 0 16px; gap: 0 18px; } }
 .data .pill { white-space: nowrap; }
+
+/* Area switcher: for people who are a volunteer, an artist and/or on the committee */
+.area-switch { display: flex; gap: 6px; padding: 8px 16px 0; overflow-x: auto; }
+.area-switch a { flex: 1; text-align: center; white-space: nowrap; padding: 8px 10px; border: 1.5px solid var(--ink); border-radius: 999px; color: var(--ink); text-decoration: none; font-size: 15px; font-weight: 500; }
+.area-switch a[aria-current="page"] { background: var(--ink); color: var(--paper); }
+.section-head { margin: 8px 0 -4px; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.switch-row:last-child { border-bottom: 0; }
+.switch-row input[type="checkbox"] { width: 26px; height: 26px; flex: none; accent-color: var(--red); }
+.switch-row small { display: block; color: var(--muted); }

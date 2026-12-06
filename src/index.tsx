@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { secureHeaders } from 'hono/secure-headers';
 import { csrf } from 'hono/csrf';
+import { contextStorage } from 'hono/context-storage';
+import { getCookie } from 'hono/cookie';
 import { HTTPException } from 'hono/http-exception';
 import type { AppEnv, Bindings } from './env';
 import { loadContext } from './lib/auth';
@@ -51,9 +53,26 @@ app.get('/media/*', async (c) => {
 
 app.get('/healthz', (c) => c.text('ok'));
 
+// The old address: send phones and computers to the main address. A registered desk tablet
+// stays on the old address (its registration is tied to it), and so do the tablet's pages.
+app.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  const main = c.env.BASE_URL ? new URL(c.env.BASE_URL) : null;
+  if (main && url.hostname === 'volunteers.rainmoth.org' && main.hostname !== url.hostname && c.req.method === 'GET'
+    && !getCookie(c, 'rm_device') && !url.pathname.startsWith('/desk') && !url.pathname.startsWith('/api/')) {
+    return c.redirect(`${main.origin}${url.pathname}${url.search}`, 301);
+  }
+  await next();
+});
+
+app.use('*', contextStorage());
 app.use('*', loadContext);
 // Forms must come from the portal itself. The public application form is the one exception.
-app.use('*', async (c, next) => (new URL(c.req.url).pathname.startsWith('/api/public/') ? next() : csrf()(c, next)));
+// "Stop these emails" is protected by its signed link instead, so mail apps' one-click unsubscribe works.
+app.use('*', async (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  return path.startsWith('/api/public/') || path === '/emails/stop' ? next() : csrf()(c, next);
+});
 
 app.route('/api/public', publicApi);
 app.route('/', auth);

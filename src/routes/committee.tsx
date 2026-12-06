@@ -101,6 +101,8 @@ const Todo = ({ title, detail, urgent, children }: { title: Child; detail?: Chil
 
 // ---------- To do (committee home) ----------
 committee.get('/', async (c) => {
+  const { rememberArea } = await import('./phone');
+  rememberArea(c, 'committee');
   const s = c.get('settings');
   const db = c.env.DB;
   const tz = s.gallery.timezone;
@@ -352,7 +354,7 @@ committee.post('/closures', async (c) => {
     const rows = (await c.env.DB.prepare('SELECT DISTINCT p.email FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.date BETWEEN ? AND ? AND p.email IS NOT NULL').bind(f.from, to).all<{ email: string }>()).results ?? [];
     if (rows.length) {
       const { sendEmail } = await import('../lib/email');
-      await sendEmail(c.env, s, rows.map((r) => r.email), `Gallery closed ${prettyDate(f.from)}${to !== f.from ? ` – ${prettyDate(to)}` : ''}`, `The gallery will be closed: ${f.reason}.\n\nYou don't need to come in for your shift.`);
+      await sendEmail(c.env, s, rows.map((r) => r.email), `Gallery closed ${prettyDate(f.from)}${to !== f.from ? ` – ${prettyDate(to)}` : ''}`, `The gallery will be closed: ${f.reason}.\n\nYou don't need to come in for your shift.`, { optional: 'closures' });
     }
   }
   return c.redirect(withMsg('/committee/roster/closures', 'Closure added.'));
@@ -761,7 +763,7 @@ committee.post('/volunteers', requirePerm('people.manage'), async (c) => {
   await audit(c.env.DB, { personId: me(c).id, action: 'person.create', entity: 'person', entityId: id, after: { name: f.name, email, roles, skipInduction: !!f.skip_induction } });
   if (f.skip_induction) await audit(c.env.DB, { personId: me(c).id, action: 'person.signoff', entity: 'person', entityId: id });
   if (f.welcome) {
-    const token = await createLoginToken(c.env.DB, id, 60 * 24 * 7);
+    const { token } = await createLoginToken(c.env.DB, id, 60 * 24 * 7);
     await sendTemplate(c.env, s, email, 'welcome', { name: f.name.split(' ')[0], link: `${c.env.BASE_URL}/sign-in/${token}` });
   }
   return c.redirect(withMsg(`/committee/people/${id}`, `${f.name} can now use the portal.${f.welcome ? ' Welcome email sent.' : ''}${f.skip_induction ? ' Signed off for solo shifts.' : ''}`));
@@ -812,8 +814,8 @@ committee.post('/volunteers/:id/link', requirePerm('people.manage'), async (c) =
   const s = c.get('settings');
   const p = await c.env.DB.prepare('SELECT id, name, email FROM people WHERE id = ? AND active = 1').bind(Number(c.req.param('id'))).first<any>();
   if (p?.email) {
-    const token = await createLoginToken(c.env.DB, p.id, 60 * 24);
-    await sendTemplate(c.env, s, p.email, 'sign_in', { name: p.name.split(' ')[0], link: `${c.env.BASE_URL}/sign-in/${token}` });
+    const { sendSignIn } = await import('./auth');
+    await sendSignIn(c, p, '/', 60 * 24);
   }
   return c.redirect(backTo(Number(c.req.param('id')), 'Sign-in link sent.'));
 });

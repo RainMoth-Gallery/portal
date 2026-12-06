@@ -1,6 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
+import { rememberArea, homeScreenTip } from './phone';
 import { render, form, msg, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm } from '../lib/auth';
@@ -22,6 +23,7 @@ const STATUS: Record<string, [string, 'olive' | 'red' | 'mustard' | 'grey' | 'cr
 
 artist.get('/', async (c) => {
   const db = c.env.DB;
+  rememberArea(c, 'artist');
   const items = (await db.prepare(`SELECT * FROM items WHERE artist_id = ? ORDER BY CASE status WHEN 'expected' THEN 0 WHEN 'in_gallery' THEN 1 WHEN 'reserved' THEN 2 ELSE 3 END, created_at DESC`).bind(me(c).id).all<any>()).results ?? [];
   const bank = await db.prepare('SELECT last4, verified_at FROM artist_bank WHERE person_id = ?').bind(me(c).id).first<any>();
   const owed = (await db.prepare(`SELECT COALESCE(SUM(ROUND(l.price_cents * l.qty * (100 - COALESCE(i.commission_pct,0)) / 100.0)), 0) AS n FROM sale_lines l JOIN sales s ON s.id = l.sale_id JOIN items i ON i.id = l.item_id
@@ -29,9 +31,13 @@ artist.get('/', async (c) => {
   const rate = await commissionFor(db, c.get('settings'), me(c).id);
   const st = c.get('settings');
   return render(c, 'My artwork', (
-    <PhoneShell label="Artists" back="/">
-      <h1>My artwork</h1>
+    <PhoneShell label="Artists" area="artist">
+      <div class="row" style="justify-content:space-between">
+        <h1>My artwork</h1>
+        <form method="post" action="/sign-out"><button class="btn btn-sm">Sign out</button></form>
+      </div>
       <Flash msg={msg(c)} />
+      {await homeScreenTip(c, '/artist')}
       <div class="grid2">
         <div class="stat"><small>Waiting to be paid</small><div class="big-number" style="font-size:28px">{money(Math.round(owed))}</div></div>
         <div class="stat"><small>In the gallery</small><div class="big-number" style="font-size:28px">{items.filter((i: any) => i.status === 'in_gallery').length}</div></div>
@@ -48,6 +54,7 @@ artist.get('/', async (c) => {
       ))}
       <div class="grid2"><a class="btn" href="/artist/statements">Statements</a><a class="btn" href="/artist/pre-register">Tell us what you're bringing</a></div>
       <div class="grid2"><a class="btn" href="/artist/payment">Payment details</a><a class="btn" href="/artist/profile">My details</a></div>
+      <div class="grid2"><a class="btn" href="/membership">Membership</a><a class="btn" href="/settings">My email settings</a></div>
     </PhoneShell>
   ));
 });

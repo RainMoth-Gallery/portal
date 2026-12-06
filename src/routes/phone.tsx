@@ -2,12 +2,13 @@
 import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { PhoneShell, Flash, Tip, Pill } from '../views/ui';
-import { requireSignIn, can } from '../lib/auth';
+import { PhoneShell, Flash, Tip, Pill, areasFor, AREA_HOME, type Area } from '../views/ui';
+import { getCookie, setCookie } from 'hono/cookie';
+import { requireSignIn, can, permissionsOf } from '../lib/auth';
 import { buildRoster, canSignUp, canDrop, materialiseRegulars, shiftsForDate } from '../lib/roster';
 import { addDays, today, prettyDate, prettyTime, monthName, prettyStamp, weekday } from '../lib/time';
 import { audit } from '../lib/audit';
-import { sendTemplate, recipientsFor } from '../lib/email';
+import { sendTemplate, recipientsFor, OPTIONAL_EMAILS, parsePrefs } from '../lib/email';
 import { tipHidden } from './auth';
 import { volunteerBlocked, personStatus, quote, STATUS_LABEL, GOOD_STANDING, howToPay, lapseDate } from '../lib/membership';
 import { createMember } from './members';
@@ -19,10 +20,38 @@ import { ContactsList } from './contacts';
 export const phone = new Hono<AppEnv>();
 phone.use('*', requireSignIn);
 
+/** Remember the last area used on this phone, so opening the app goes back there. */
+export function rememberArea(c: import('hono').Context<AppEnv>, a: Area) {
+  if (getCookie(c, 'rm_area') !== a) setCookie(c, 'rm_area', a, { path: '/', httpOnly: true, sameSite: 'Lax', maxAge: 400 * 86400 });
+}
+
+/** Home-screen tip: shown until dismissed, and never once the portal has been opened from the icon. */
+export async function homeScreenTip(c: import('hono').Context<AppEnv>, back: string) {
+  const p = c.get('person')!;
+  if (c.req.query('app') && !p.tips_hidden.includes('home-screen')) {
+    await c.env.DB.prepare('UPDATE people SET tips_hidden = ? WHERE id = ?').bind(JSON.stringify([...p.tips_hidden, 'home-screen']), p.id).run();
+    return null;
+  }
+  return <Tip id="home-screen" title="Put Rain Moth on your home screen" text="Then it opens like an app, already signed in. iPhone: in Safari tap the Share button, then Add to Home Screen. Android: in Chrome tap the ⋮ menu, then Add to home screen." hidden={tipHidden(c, 'home-screen')} back={back} />;
+}
+
 phone.get('/', async (c) => {
   const p = c.get('person')!;
   const s = c.get('settings');
   const db = c.env.DB;
+  const areas = areasFor(permissionsOf(p, s));
+  // Opening from the home screen icon, or straight after signing in: go back to the last area used.
+  if (!c.req.query('area') && (c.req.query('app') || c.req.query('welcome'))) {
+    const last = getCookie(c, 'rm_area') as Area | undefined;
+    const keep = c.req.query('app') ? '?app=1' : '';
+    if (last && last !== 'volunteer' && areas.includes(last)) return c.redirect(AREA_HOME[last] + keep);
+  }
+  // Not a volunteer (for example an artist only): their own area is home.
+  if (!areas.includes('volunteer')) {
+    const first = areas[0];
+    if (first) return c.redirect(AREA_HOME[first]);
+  }
+  rememberArea(c, 'volunteer');
   const now = today(s.gallery.timezone);
   await materialiseRegulars(db, s);
   const next = await db.prepare(`SELECT date, slot FROM shift_signups WHERE person_id = ? AND date >= ? ORDER BY date, slot LIMIT 1`).bind(p.id, now).first<{ date: string; slot: string }>();
@@ -34,12 +63,13 @@ phone.get('/', async (c) => {
   const mem = await personStatus(db, s, p);
   const memOk = !!mem.status && GOOD_STANDING.includes(mem.status);
   return render(c, 'Home', (
-    <PhoneShell label="Volunteers" footer={<>Need help? Call the roster coordinator {s.gallery.coordinator_phone || ''}</>}>
+    <PhoneShell label="Volunteers" area="volunteer" footer={<>Need help? Call the roster coordinator {s.gallery.coordinator_phone || ''}</>}>
       <div class="row" style="justify-content:space-between">
         <div><h1>Hi {p.name.split(' ')[0]}</h1><p class="muted">What would you like to do?</p></div>
         <form method="post" action="/sign-out"><button class="btn btn-sm">Sign out</button></form>
       </div>
       <Flash msg={msg(c)} />
+      {await homeScreenTip(c, '/?area=volunteer')}
       {next && nextDef ? (
         <div class="panel"><div class="eyebrow" style="color:var(--olive)">Your next shift</div><b style="font-size:20px">{prettyDate(next.date, true)}</b><p>{prettyTime(nextDef.start)} – {prettyTime(nextDef.end)}</p></div>
       ) : null}
@@ -53,8 +83,7 @@ phone.get('/', async (c) => {
       </div>
       <a class="btn" href="/contacts">Contacts</a>
       <a class={`tile ${memOk && mem.status !== 'overdue' ? 'tile-outline-red' : 'tile-red'}`} href="/membership"><span><b>Membership</b><small>{mem.status ? `${STATUS_LABEL[mem.status]}${mem.member?.paid_until && !mem.member.honorary ? ` · paid until ${prettyDate(mem.member.paid_until)}` : ''}` : 'Not a member yet? Join here'}</small></span></a>
-      {can(c, 'committee.view') ? <a class="btn btn-dark" href="/committee">Committee</a> : null}
-      {can(c, 'artist.self') ? <a class="btn" href="/artist">My artwork</a> : null}
+      <a class="btn" href="/settings">My email settings</a>
       <p class="small muted center">Sales, visitors and shift checklists are on the front desk tablet.</p>
     </PhoneShell>
   ));
@@ -246,7 +275,7 @@ phone.post('/my-shifts/:id/swap', async (c) => {
   await c.env.DB.prepare('INSERT INTO swap_requests (signup_id, requested_by) VALUES (?, ?)').bind(row.id, p.id).run();
   const def = shiftsForDate(s, row.date).find((d) => d.id === row.slot);
   const to = await recipientsFor(c.env.DB, ['volunteer']);
-  await sendTemplate(c.env, s, to.filter((e) => e !== p.email), 'swap', { name: p.name, shift: `${prettyDate(row.date, true)}, ${def ? prettyTime(def.start) + ' – ' + prettyTime(def.end) : ''}`, link: `${c.env.BASE_URL}/my-shifts` });
+  await sendTemplate(c.env, s, to.filter((e) => e !== p.email), 'swap', { name: p.name, shift: `${prettyDate(row.date, true)}, ${def ? prettyTime(def.start) + ' – ' + prettyTime(def.end) : ''}`, link: `${c.env.BASE_URL}/my-shifts` }, { optional: 'swap' });
   return c.redirect(withMsg('/my-shifts', 'Swap request sent to everyone. Your shift stays yours until someone accepts.'));
 });
 
@@ -501,4 +530,75 @@ phone.post('/getting-started/details', async (c) => {
   await c.env.DB.prepare('UPDATE people SET phone = ?, emergency_contact = ? WHERE id = ?').bind(f.phone, f.emergency, p.id).run();
   await c.env.DB.prepare(`INSERT OR IGNORE INTO induction_steps (person_id, step) VALUES (?, 'details')`).bind(p.id).run();
   return c.redirect(withMsg('/getting-started', 'Details saved.'));
+});
+
+// ---------- My email settings ----------
+const AREA_TITLE: Record<string, string> = { volunteer: 'Volunteering', committee: 'Committee' };
+
+/** The on/off list. Used on the person's own settings page and on their committee page. */
+export function EmailPrefsFields({ prefs, areas }: { prefs: Record<string, boolean>; areas: Area[] }) {
+  const groups = (['volunteer', 'committee'] as const).filter((a) => areas.includes(a));
+  return (
+    <>
+      {groups.map((g) => (
+        <div class="card">
+          <h2 style="margin:0 0 4px">{AREA_TITLE[g]}</h2>
+          {OPTIONAL_EMAILS.filter((o) => o.area === g).map((o) => (
+            <label class="switch-row">
+              <span><b>{o.label}</b><small>{o.hint}</small></span>
+              <input type="checkbox" name={`pref_${o.key}`} value="1" checked={prefs[o.key] !== false} />
+            </label>
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Read the ticked boxes back into prefs. Only kinds shown on the form change. */
+export function prefsFromForm(f: Record<string, string>, before: Record<string, boolean>, areas: Area[]) {
+  const out = { ...before };
+  for (const o of OPTIONAL_EMAILS) {
+    if (!areas.includes(o.area as Area)) continue;
+    if (f[`pref_${o.key}`]) delete out[o.key];
+    else out[o.key] = false;
+  }
+  return out;
+}
+
+phone.get('/settings', async (c) => {
+  const p = c.get('person')!;
+  const s = c.get('settings');
+  const areas = areasFor(permissionsOf(p, s));
+  const row = await c.env.DB.prepare('SELECT email_prefs FROM people WHERE id = ?').bind(p.id).first<{ email_prefs: string }>();
+  const prefs = parsePrefs(row?.email_prefs);
+  const hasOptional = areas.includes('volunteer') || areas.includes('committee');
+  return render(c, 'My email settings', (
+    <PhoneShell label="Email settings" back="/">
+      <h1>My email settings</h1>
+      <p class="muted">Emails go to {p.email}. Untick the ones you don't want.</p>
+      <Flash msg={msg(c)} />
+      {hasOptional ? (
+        <form method="post" class="stack">
+          <EmailPrefsFields prefs={prefs} areas={areas} />
+          <button class="btn btn-primary btn-big">Save</button>
+        </form>
+      ) : null}
+      <div class="notice notice-info">
+        Always sent: sign-in codes, membership and payment emails{areas.includes('artist') ? ', emails about your artwork and payments' : ''}{areas.includes('volunteer') ? ', and messages about your own shifts (for example when someone takes your shift)' : ''}.
+        {areas.includes('committee') ? ' Committee alerts (such as gallery not opened, takings differences and incidents) go by role. To change who gets them, change roles or Settings › Who gets alerts.' : ''}
+      </div>
+    </PhoneShell>
+  ));
+});
+
+phone.post('/settings', async (c) => {
+  const p = c.get('person')!;
+  const areas = areasFor(permissionsOf(p, c.get('settings')));
+  const row = await c.env.DB.prepare('SELECT email_prefs FROM people WHERE id = ?').bind(p.id).first<{ email_prefs: string }>();
+  const before = parsePrefs(row?.email_prefs);
+  const after = prefsFromForm(await form(c), before, areas);
+  await c.env.DB.prepare('UPDATE people SET email_prefs = ? WHERE id = ?').bind(JSON.stringify(after), p.id).run();
+  await audit(c.env.DB, { personId: p.id, action: 'email_prefs.update', entity: 'person', entityId: p.id, before, after });
+  return c.redirect(withMsg('/settings', 'Email settings saved.'));
 });

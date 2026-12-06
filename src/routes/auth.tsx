@@ -1,68 +1,141 @@
 /** @jsxImportSource hono/jsx */
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
+import { raw } from 'hono/html';
 import { getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { render, form, msg } from '../lib/page';
 import { PhoneShell, Flash } from '../views/ui';
-import { createLoginToken, useLoginToken, startSession, endSession, setDeviceCookie, requirePerm } from '../lib/auth';
-import { sendTemplate } from '../lib/email';
+import { createLoginToken, useLoginToken, useLoginCode, startSession, endSession, setDeviceCookie, requirePerm, rememberEmail, rememberedEmail } from '../lib/auth';
+import { sendTemplate, sendEmail, fill, checkStopLink, parsePrefs, OPTIONAL_EMAILS } from '../lib/email';
+import { DEFAULTS } from '../lib/defaults';
 import { randomToken, randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
 import { audit } from '../lib/audit';
 
 export const auth = new Hono<AppEnv>();
 
+/** Only same-site paths, never another site. */
+function safePath(next: string | undefined | null): string | null {
+  return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : null;
+}
+
+/** Email a sign-in code and link. The code is in the subject so it shows in the phone's notification. */
+export async function sendSignIn(c: Context<AppEnv>, person: { id: number; name: string; email: string }, next = '/', minutes = 15) {
+  const s = c.get('settings');
+  const { token, code } = await createLoginToken(c.env.DB, person.id, minutes);
+  const tpl = { ...DEFAULTS.emails.sign_in, ...s.emails.sign_in };
+  // Older saved wording has no code in it: add the code so the code box always works.
+  if (!tpl.body.includes('{{code}}')) tpl.body = `Your sign-in code is {{code}}\n\n${tpl.body}`;
+  if (!tpl.subject.includes('{{code}}')) tpl.subject = `{{code}} is your sign-in code`;
+  const expires = minutes >= 60 * 24 ? `${Math.round(minutes / 60 / 24)} day${minutes >= 60 * 48 ? 's' : ''}` : minutes >= 60 ? `${Math.round(minutes / 60)} hours` : `${minutes} minutes`;
+  const link = `${c.env.BASE_URL}/sign-in/${token}${next !== '/' ? `?next=${encodeURIComponent(next)}` : ''}`;
+  const vars = { name: person.name.split(' ')[0], code, link, expires };
+  await sendEmail(c.env, s, person.email, fill(tpl.subject, vars), fill(tpl.body, vars));
+}
+
+/** Where to go straight after signing in. */
+async function landing(c: Context<AppEnv>, pid: number, next: string | null): Promise<string> {
+  const p = await c.env.DB.prepare('SELECT inducted, roles FROM people WHERE id = ?').bind(pid).first<{ inducted: number; roles: string }>();
+  let roles: string[] = [];
+  try { roles = JSON.parse(p?.roles ?? '[]'); } catch {}
+  if (roles.length === 1 && roles[0] === 'artist') return next?.startsWith('/artist') ? next : '/artist';
+  if (p && !p.inducted && roles.includes('volunteer') && !next?.startsWith('/artist') && !next?.startsWith('/committee')) return '/getting-started';
+  return next && next !== '/' ? next : '/?welcome=1';
+}
+
+const SignInShell = ({ children, back }: { children?: any; back?: string }) => {
+  return <PhoneShell label="Rain Moth Gallery" back={back}>{children}</PhoneShell>;
+};
+
 auth.get('/sign-in', (c) => {
   const s = c.get('settings');
+  const next = safePath(c.req.query('next'));
+  if (c.get('person') && !c.get('demo')) return c.redirect(next ?? '/');
+  const email = rememberedEmail(c);
   return render(c, 'Sign in', (
-    <PhoneShell label="Volunteers" footer={<>Not a volunteer yet? Ask at the gallery{s.gallery.phone ? <> or call {s.gallery.phone}</> : null}.</>}>
+    <PhoneShell label="Rain Moth Gallery" footer={<>For volunteers, artists and the committee. Not set up yet? Ask at the gallery{s.gallery.phone ? <> or call {s.gallery.phone}</> : null}.</>}>
       <div class="stack-lg" style="padding-top:20px">
         <img src="/logo.jpg" alt="Rain Moth Gallery" style="width:88px;height:88px;object-fit:contain;margin:0 auto" />
-        <div class="center stack"><h1>Sign in</h1><p class="muted">No password needed. We'll email you a link.</p></div>
+        <div class="center stack"><h1>Sign in</h1><p class="muted">No password needed. We'll email you a code.</p></div>
         <Flash msg={msg(c)} kind="info" />
         <form method="post" action="/sign-in" class="stack">
-          <input type="hidden" name="next" value={c.req.query('next') ?? '/'} />
-          <label class="field">Your email address<input type="email" id="email" name="email" inputmode="email" autocomplete="email" required placeholder="name@example.com" /></label>
-          <button class="btn btn-primary btn-big">Email me a sign-in link</button>
+          <input type="hidden" name="next" value={next ?? '/'} />
+          <label class="field">Your email address<input type="email" id="email" name="email" inputmode="email" autocomplete="email" required placeholder="name@example.com" value={email} /></label>
+          <button class="btn btn-primary btn-big">Email me a code</button>
         </form>
       </div>
     </PhoneShell>
   ));
 });
 
-auth.post('/sign-in', async (c) => {
-  const f = await form(c);
-  const s = c.get('settings');
-  const person = await c.env.DB.prepare('SELECT id, name FROM people WHERE email = ? AND active = 1').bind(f.email).first<{ id: number; name: string }>();
-  if (person) {
-    const token = await createLoginToken(c.env.DB, person.id);
-    const next = f.next?.startsWith('/') && !f.next.startsWith('//') ? f.next : '/';
-    await sendTemplate(c.env, s, f.email, 'sign_in', { name: person.name, link: `${c.env.BASE_URL}/sign-in/${token}?next=${encodeURIComponent(next)}` });
-  }
-  // Same answer either way, so the form can't be used to check who is a volunteer.
+function codePage(c: Context<AppEnv>, email: string, next: string, error?: string) {
   return render(c, 'Check your email', (
-    <PhoneShell label="Volunteers" back="/sign-in">
-      <div class="stack-lg center" style="padding-top:40px">
-        <div class="done-icon" style="background:var(--mustard);color:var(--ink)" aria-hidden="true">✉</div>
-        <h1>Check your email</h1>
-        <p>If your address is on the volunteer list, we've sent a sign-in link. Tap it on <b>this phone</b>.</p>
-        <div class="notice notice-info" style="text-align:left">Can't see it? Check your junk folder. The link works once and expires after 15 minutes.</div>
+    <SignInShell back="/sign-in">
+      <div class="stack-lg" style="padding-top:20px">
+        <div class="center stack">
+          <h1>Check your email</h1>
+          <p>If <b>{email}</b> is set up in the portal, we've emailed you a 6-digit code.</p>
+        </div>
+        <Flash msg={error ?? null} kind="warn" />
+        <form method="post" action="/sign-in/code" class="stack">
+          <input type="hidden" name="email" value={email} />
+          <input type="hidden" name="next" value={next} />
+          <label class="field">Sign-in code
+            <input name="code" id="code" inputmode="numeric" pattern="[0-9 ]*" maxlength={7} autocomplete="one-time-code" required autofocus style="font-size:28px;letter-spacing:6px;text-align:center" />
+          </label>
+          <button class="btn btn-primary btn-big">Sign in</button>
+        </form>
+        <p class="small muted">The code is also in the email's subject line, so you may see it in the notification without opening the email. You can tap the link in the email instead. Can't see it? Check your junk folder. It expires after 15 minutes.</p>
         <a class="btn-link" href="/sign-in">Use a different email</a>
       </div>
-    </PhoneShell>
+    </SignInShell>
+  ));
+}
+
+auth.post('/sign-in', async (c) => {
+  const f = await form(c);
+  const email = (f.email ?? '').toLowerCase();
+  const next = safePath(f.next) ?? '/';
+  const person = await c.env.DB.prepare('SELECT id, name, email FROM people WHERE email = ? AND active = 1').bind(email).first<{ id: number; name: string; email: string }>();
+  if (person) await sendSignIn(c, person, next);
+  rememberEmail(c, email);
+  // Same answer either way, so the form can't be used to check who is in the portal.
+  return codePage(c, email, next);
+});
+
+auth.post('/sign-in/code', async (c) => {
+  const f = await form(c);
+  const email = (f.email ?? '').toLowerCase();
+  const next = safePath(f.next);
+  const person = await c.env.DB.prepare('SELECT id FROM people WHERE email = ? AND active = 1').bind(email).first<{ id: number }>();
+  const result = person ? await useLoginCode(c.env.DB, person.id, f.code ?? '') : 'none';
+  if (result === 'wrong') return codePage(c, email, next ?? '/', 'That code is not right. Check the latest email and try again.');
+  if (result === 'none') return c.redirect('/sign-in?msg=' + encodeURIComponent('That code has expired or had too many wrong tries. Please ask for a new one.') + (next ? '&next=' + encodeURIComponent(next) : ''));
+  await startSession(c, person!.id);
+  return c.redirect(await landing(c, person!.id, next));
+});
+
+// The link only shows a page; signing in happens on the button (pressed automatically). Email
+// security scanners that open links to check them therefore can't use up the link.
+auth.get('/sign-in/:token', (c) => {
+  const next = safePath(c.req.query('next'));
+  const action = `/sign-in/${encodeURIComponent(c.req.param('token'))}${next ? `?next=${encodeURIComponent(next)}` : ''}`;
+  return render(c, 'Signing in', (
+    <SignInShell>
+      <div class="stack-lg center" style="padding-top:40px">
+        <h1>Signing you in</h1>
+        <form method="post" action={action} id="go"><button class="btn btn-primary btn-big">Sign in</button></form>
+        {raw(`<script>document.getElementById('go').submit()</script>`)}
+      </div>
+    </SignInShell>
   ));
 });
 
-auth.get('/sign-in/:token', async (c) => {
+auth.post('/sign-in/:token', async (c) => {
   const pid = await useLoginToken(c.env.DB, c.req.param('token'));
   if (!pid) return c.redirect('/sign-in?msg=' + encodeURIComponent('That link has expired or was already used. Please ask for a new one.'));
   await startSession(c, pid);
-  const p = await c.env.DB.prepare('SELECT inducted, roles FROM people WHERE id = ?').bind(pid).first<{ inducted: number; roles: string }>();
-  const next = c.req.query('next');
-  const safeNext = next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : null;
-  const roles: string[] = JSON.parse(p?.roles ?? '[]');
-  if (roles.length === 1 && roles[0] === 'artist') return c.redirect('/artist');
-  return c.redirect(p && !p.inducted ? '/getting-started' : safeNext ?? '/');
+  return c.redirect(await landing(c, pid, safePath(c.req.query('next'))));
 });
 
 auth.post('/sign-out', async (c) => {
@@ -184,3 +257,53 @@ export function tipHidden(c: import('hono').Context<AppEnv>, id: string): boolea
   if (who?.tips_hidden.includes(id)) return true;
   return (getCookie(c, 'rm_tips_later') ?? '').split(',').includes(id);
 }
+
+// ---- "Stop these emails" link at the bottom of optional emails (no sign-in needed) ----
+// The link opens a page with a button, so email scanners can't turn emails off by opening it.
+// Mail apps' own one-click unsubscribe POSTs to the same address.
+async function stopRequest(c: Context<AppEnv>) {
+  const e = (c.req.query('e') ?? '').toLowerCase();
+  const k = c.req.query('k') ?? '';
+  const ok = await checkStopLink(c.env, e, k, c.req.query('s') ?? '');
+  return { e, k, ok, label: OPTIONAL_EMAILS.find((o) => o.key === k)?.label ?? '' };
+}
+
+auth.get('/emails/stop', async (c) => {
+  const { e, ok, label } = await stopRequest(c);
+  return render(c, 'Email settings', (
+    <SignInShell>
+      <div class="stack-lg" style="padding-top:20px">
+        {ok ? (
+          <>
+            <h1>Stop these emails?</h1>
+            <p>"{label}" emails to {e}</p>
+            <form method="post" action={new URL(c.req.url).pathname + new URL(c.req.url).search}><button class="btn btn-primary btn-big">Stop these emails</button></form>
+            <a class="btn-link" href="/settings">All my email settings</a>
+          </>
+        ) : (
+          <><h1>That link doesn't work</h1><p>Sign in and use My email settings instead.</p><a class="btn" href="/settings">My email settings</a></>
+        )}
+      </div>
+    </SignInShell>
+  ));
+});
+
+auth.post('/emails/stop', async (c) => {
+  const { e, k, ok, label } = await stopRequest(c);
+  if (!ok) return c.text('Link not valid', 400);
+  const row = await c.env.DB.prepare('SELECT id, email_prefs FROM people WHERE email = ?').bind(e).first<{ id: number; email_prefs: string }>();
+  if (row) {
+    const prefs = { ...parsePrefs(row.email_prefs), [k]: false };
+    await c.env.DB.prepare('UPDATE people SET email_prefs = ? WHERE id = ?').bind(JSON.stringify(prefs), row.id).run();
+    await audit(c.env.DB, { personId: row.id, action: 'email_prefs.stop', entity: 'person', entityId: row.id, after: { [k]: false } });
+  }
+  return render(c, 'Email settings', (
+    <SignInShell>
+      <div class="stack-lg" style="padding-top:20px">
+        <h1>Done</h1>
+        <p>You won't get "{label}" emails any more. You can turn them back on in My email settings.</p>
+        <a class="btn" href="/settings">My email settings</a>
+      </div>
+    </SignInShell>
+  ));
+});
