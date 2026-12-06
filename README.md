@@ -151,6 +151,15 @@ connect that account's refresh token and paste the new folder link — nothing i
 
 Only the origins listed in **Settings › Website feed** can read the feed from a browser.
 
+## Workshop sign-up
+
+Every workshop has a public sign-up page at `/workshops/<id>` (no sign-in). Committee › Roster ›
+Workshops shows each workshop's link to copy into the newsletter or the website, the bookings,
+a **Download list (CSV)** button, and "Change this workshop" (description, places, open or closed).
+Sign-up closes by itself when the workshop is full or has been held. People get a confirmation
+email ("workshop registered" under Settings › Email wording) and can tick to join the Friends of
+the Rain Moth list.
+
 ## Safety notes
 
 - Sign-in is by emailed link (no passwords). Sessions last 90 days; removing someone signs them out everywhere.

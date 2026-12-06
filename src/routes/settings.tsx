@@ -14,6 +14,7 @@ import { audit } from '../lib/audit';
 import { googleConfigured, mirrorToSheets, listGuideDocs, folderIdFrom, driveRoot } from '../lib/google';
 import { textToHtml } from '../lib/sanitize';
 import { sendTemplate, recipientsFor } from '../lib/email';
+import { toCsv } from './committee';
 
 export const settingsRoutes = new Hono<AppEnv>();
 settingsRoutes.use('*', requireSignIn, requirePerm('committee.view'));
@@ -366,30 +367,58 @@ settingsRoutes.get('/:section', async (c) => {
       const ws = (await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE date >= ? ORDER BY date`).bind(today(tz)).all<any>()).results ?? [];
       const sel = ws.find((w: any) => String(w.id) === c.req.query('id'));
       const bookings = sel ? (await db.prepare('SELECT * FROM workshop_bookings WHERE workshop_id = ? ORDER BY name').bind(sel.id).all<any>()).results ?? [] : [];
+      const link = sel ? `${c.env.BASE_URL}/workshops/${sel.id}` : '';
+      const edit = can(c, 'settings.edit');
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Workshops" save={false}>
-          <table class="data"><thead><tr><th>Date</th><th>Workshop</th><th>Booked</th><th></th></tr></thead><tbody>
-            {ws.map((w: any) => <tr><td>{prettyDate(w.date, true)} {w.start_time ?? ''}</td><td>{w.title}{w.children ? <> <Pill color="mustard">Children</Pill></> : null}</td><td>{w.booked}{w.places ? ` / ${w.places}` : ''}</td><td><a class="btn btn-sm" href={`/committee/settings/workshops?id=${w.id}`}>Bookings</a></td></tr>)}
+        <Shell c={c} section={section} title="Workshops" save={false} intro="Each workshop has its own sign-up page. Copy its link into the newsletter or the website. Registrations land here.">
+          <table class="data"><thead><tr><th>Date</th><th>Workshop</th><th>Booked</th><th>Sign-up</th><th></th></tr></thead><tbody>
+            {ws.map((w: any) => <tr><td>{prettyDate(w.date, true)} {w.start_time ?? ''}</td><td>{w.title}{w.children ? <> <Pill color="mustard">Children</Pill></> : null}</td><td>{w.booked}{w.places ? ` / ${w.places}` : ''}</td><td>{w.signup_open ? 'Open' : 'Closed'}</td><td><a class="btn btn-sm" href={`/committee/settings/workshops?id=${w.id}`}>Bookings</a></td></tr>)}
           </tbody></table>
           {sel ? (
             <div class="card stack">
-              <h3>Bookings: {sel.title}</h3>
-              {bookings.map((b: any) => <div class="row"><span class="grow">{b.name}{b.guardian ? ` (with ${b.guardian})` : ''} · {b.phone ?? ''} {b.paid ? '· paid' : ''}</span><form method="post" action={`/committee/settings/workshops/booking/${b.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form></div>)}
+              <div class="row" style="justify-content:space-between"><h3>Bookings: {sel.title}</h3><a class="btn btn-sm" href={`/committee/settings/workshops/${sel.id}/bookings.csv`}>Download list (CSV)</a></div>
+              <label class="field">Sign-up link<input value={link} readonly onclick="this.select()" /><span class="hint">{sel.signup_open ? 'Anyone with this link can register until the workshop is full.' : 'Sign-up is closed. People who open the link are asked to contact the gallery.'} <a href={link} target="_blank" rel="noopener">Open the page</a></span></label>
+              {bookings.length ? null : <p class="muted">No bookings yet.</p>}
+              {bookings.map((b: any) => <div class="row"><span class="grow"><b>{b.name}</b>{b.age ? `, age ${b.age}` : ''}{b.guardian ? ` (with ${b.guardian})` : ''} · {[b.phone, b.email].filter(Boolean).join(' · ')}{b.paid ? ' · paid' : ''}{b.source === 'website' ? <> <Pill color="cream">Signed up online</Pill></> : null}{b.notes ? <><br /><span class="small muted">{b.notes}</span></> : null}</span><form method="post" action={`/committee/settings/workshops/booking/${b.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form></div>)}
               <form method="post" action={`/committee/settings/workshops/${sel.id}/booking`} class="grid3" style="align-items:end">
                 <F label="Name" name="name" required /><F label="Parent or guardian (children)" name="guardian" /><F label="Phone" name="phone" inputmode="tel" />
                 <CB label="Paid" name="paid" checked={false} /><CB label="Photo consent" name="photo_consent" checked={false} /><button class="btn">Add booking</button>
               </form>
+              {edit ? (
+                <details>
+                  <summary>Change this workshop</summary>
+                  <form method="post" action={`/committee/settings/workshops/${sel.id}/edit`} class="stack" style="margin-top:12px">
+                    <div class="grid3">
+                      <F label="Title" name="title" value={sel.title} required /><F label="Date" name="date" type="date" value={sel.date} required /><F label="Places" name="places" type="number" value={sel.places} />
+                      <F label="Starts" name="start_time" type="time" value={sel.start_time} /><F label="Ends" name="end_time" type="time" value={sel.end_time} /><F label="Price" name="price" inputmode="decimal" value={((sel.price_cents ?? 0) / 100).toFixed(2)} />
+                    </div>
+                    <TA label="Description (shown on the sign-up page)" name="description" value={sel.description ?? ''} rows={4} />
+                    <CB label="Children attending (parent or guardian must stay; WWCC needed)" name="children" checked={!!sel.children} />
+                    <CB label="Open for sign-up" name="signup_open" checked={!!sel.signup_open} />
+                    <div><button class="btn btn-primary">Save changes</button></div>
+                  </form>
+                </details>
+              ) : null}
             </div>
           ) : null}
-          {can(c, 'settings.edit') ? (
+          {edit ? (
             <form method="post" class="stack card">
               <h3>Add a workshop</h3>
               <div class="grid3">
                 <F label="Title" name="title" required /><F label="Date" name="date" type="date" required /><F label="Places" name="places" type="number" value={s.workshops.default_places} />
                 <F label="Starts" name="start_time" type="time" /><F label="Ends" name="end_time" type="time" /><F label="Price" name="price" inputmode="decimal" value={(s.workshops.default_price_cents / 100).toFixed(2)} />
               </div>
+              <TA label="Description (shown on the sign-up page)" name="description" value="" rows={4} />
               <CB label="Children attending (parent or guardian must stay; WWCC needed)" name="children" checked={false} />
               <div><button class="btn btn-primary">Add workshop</button></div>
+            </form>
+          ) : null}
+          {edit ? (
+            <form method="post" action="/committee/settings/workshops-config" class="stack card">
+              <h3>Sign-up email</h3>
+              <F label="How to pay (added to the confirmation email for paid workshops)" name="payment_note" value={s.workshops.payment_note} />
+              <p class="small muted">The rest of the email is under Settings › Email wording ("workshop registered").</p>
+              <div><button class="btn">Save</button></div>
             </form>
           ) : null}
         </Shell>
@@ -506,9 +535,38 @@ settingsRoutes.post('/google/mirror', requirePerm('settings.edit'), async (c) =>
 
 settingsRoutes.post('/workshops/:id/booking', requirePerm('committee.edit'), async (c) => {
   const b = (await c.req.parseBody()) as Body;
-  await c.env.DB.prepare('INSERT INTO workshop_bookings (workshop_id, name, guardian, phone, paid, photo_consent) VALUES (?, ?, ?, ?, ?, ?)')
+  await c.env.DB.prepare(`INSERT INTO workshop_bookings (workshop_id, name, guardian, phone, paid, photo_consent, source) VALUES (?, ?, ?, ?, ?, ?, 'committee')`)
     .bind(Number(c.req.param('id')), str(b, 'name'), str(b, 'guardian') || null, str(b, 'phone') || null, str(b, 'paid') ? 1 : 0, str(b, 'photo_consent') ? 1 : 0).run();
   return c.redirect(withMsg(`/committee/settings/workshops?id=${c.req.param('id')}`, 'Booking added.'));
+});
+settingsRoutes.get('/workshops/:id/bookings.csv', async (c) => {
+  const w = await c.env.DB.prepare('SELECT id, title, date FROM workshops WHERE id = ?').bind(Number(c.req.param('id'))).first<{ id: number; title: string; date: string }>();
+  if (!w) return c.notFound();
+  const rows = (await c.env.DB.prepare(`SELECT name AS "Name", age AS "Age", guardian AS "Parent or guardian", phone AS "Phone", email AS "Email",
+      CASE paid WHEN 1 THEN 'Yes' ELSE 'No' END AS "Paid", CASE attended WHEN 1 THEN 'Yes' ELSE '' END AS "Attended",
+      CASE photo_consent WHEN 1 THEN 'Yes' ELSE 'No' END AS "Photo consent", notes AS "Notes", COALESCE(source, '') AS "Booked by", created_at AS "Booked at (UTC)"
+    FROM workshop_bookings WHERE workshop_id = ? ORDER BY name`).bind(w.id).all<Record<string, unknown>>()).results ?? [];
+  // Stop spreadsheet apps treating a typed-in name like "=SUM(...)" as a formula.
+  for (const r of rows) for (const k of Object.keys(r)) if (typeof r[k] === 'string' && /^[=+\-@\t\r]/.test(r[k] as string)) r[k] = `'${r[k]}`;
+  await audit(c.env.DB, { personId: c.get('person')!.id, action: 'workshop.export', entity: 'workshop', entityId: w.id });
+  const header = 'Name,Age,Parent or guardian,Phone,Email,Paid,Attended,Photo consent,Notes,Booked by,Booked at (UTC)';
+  const file = `${w.date} ${w.title}`.replace(/[^A-Za-z0-9 _-]+/g, '').replace(/\s+/g, '-').slice(0, 80);
+  return c.body('\uFEFF' + (rows.length ? toCsv(rows) : header), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="${file}.csv"` });
+});
+settingsRoutes.post('/workshops/:id/edit', requirePerm('settings.edit'), async (c) => {
+  const b = (await c.req.parseBody()) as Body;
+  const id = Number(c.req.param('id'));
+  if (!str(b, 'title') || !str(b, 'date')) return c.redirect(withMsg(`/committee/settings/workshops?id=${id}`, 'Title and date are needed.'));
+  await c.env.DB.prepare('UPDATE workshops SET title = ?, date = ?, start_time = ?, end_time = ?, places = ?, price_cents = ?, children = ?, description = ?, signup_open = ? WHERE id = ?')
+    .bind(str(b, 'title'), str(b, 'date'), str(b, 'start_time') || null, str(b, 'end_time') || null, str(b, 'places') ? Math.max(0, Math.round(Number(str(b, 'places')) || 0)) : null, toCents(str(b, 'price')), str(b, 'children') ? 1 : 0, str(b, 'description') || null, str(b, 'signup_open') ? 1 : 0, id).run();
+  await audit(c.env.DB, { personId: c.get('person')!.id, action: 'workshop.update', entity: 'workshop', entityId: id });
+  return c.redirect(withMsg(`/committee/settings/workshops?id=${id}`, 'Workshop saved.'));
+});
+settingsRoutes.post('/workshops-config', requirePerm('settings.edit'), async (c) => {
+  const b = (await c.req.parseBody()) as Body;
+  const s = c.get('settings');
+  await saveSetting(c.env.DB, 'workshops', { ...s.workshops, payment_note: str(b, 'payment_note') || DEFAULTS.workshops.payment_note }, c.get('person')!.id);
+  return c.redirect(withMsg('/committee/settings/workshops', 'Saved.'));
 });
 settingsRoutes.post('/workshops/booking/:id/delete', requirePerm('committee.edit'), async (c) => {
   const r = await c.env.DB.prepare('SELECT workshop_id FROM workshop_bookings WHERE id = ?').bind(Number(c.req.param('id'))).first<{ workshop_id: number }>();
@@ -699,8 +757,8 @@ settingsRoutes.post('/:section', async (c) => {
     }
     case 'workshops':
       if (!str(b, 'title') || !str(b, 'date')) return back('Title and date are needed.');
-      await db.prepare('INSERT INTO workshops (title, date, start_time, end_time, places, price_cents, children) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(str(b, 'title'), str(b, 'date'), str(b, 'start_time') || null, str(b, 'end_time') || null, num(b, 'places', s.workshops.default_places), toCents(str(b, 'price')), str(b, 'children') ? 1 : 0).run();
+      await db.prepare('INSERT INTO workshops (title, date, start_time, end_time, places, price_cents, children, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(str(b, 'title'), str(b, 'date'), str(b, 'start_time') || null, str(b, 'end_time') || null, num(b, 'places', s.workshops.default_places), toCents(str(b, 'price')), str(b, 'children') ? 1 : 0, str(b, 'description') || null).run();
       return back('Workshop added.');
     case 'emails': {
       const e: any = { ...s.emails, from_name: str(b, 'from_name') || s.emails.from_name, from_address: str(b, 'from_address') || s.emails.from_address, reply_to: str(b, 'reply_to') || s.emails.reply_to };

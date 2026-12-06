@@ -110,7 +110,7 @@ export const DEFAULTS = {
     artist: ['artist.self'],
   } as Record<string, string[]>,
   guides: { drive_subfolder: 'Guides', categories: ['Opening & closing', 'Sales & money', 'Artworks', 'Visitor info', 'Emergencies'], must_read_reminder_days: 7 },
-  workshops: { default_places: 10, default_price_cents: 3000, keep_children_details_months: 6 },
+  workshops: { default_places: 10, default_price_cents: 3000, keep_children_details_months: 6, payment_note: 'Please pay at the gallery before or on the day.' },
   // Receipts (Australian Consumer Law: a receipt must be given for sales of $75 or more, and on request for less).
   // Not registered for GST = plain receipts, never "tax invoice". Not a DGR = donations are not tax deductible.
   receipts: { abn: '', gst_registered: false, dgr: false, prefix: 'R-', digits: 5, must_give_from_cents: 7500, footer: 'Thank you for supporting local artists.' },
@@ -149,6 +149,7 @@ export const DEFAULTS = {
     membership_paid: { subject: 'Membership payment received', body: 'Hi {{name}},\n\nThank you, we have received {{amount}}. Your membership ({{member_no}}) is paid until {{until}}.' },
     membership_due: { subject: 'Your membership is due for renewal', body: 'Hi {{name}},\n\nYour membership ({{member_no}}) runs until {{until}}. To renew, the subscription is {{amount}}.\n\n{{how_to_pay}}' },
     membership_overdue: { subject: 'Your membership is overdue', body: 'Hi {{name}},\n\nYour membership ({{member_no}}) ran out on {{until}}. Under the rules, membership ends if it is unpaid for {{grace}} months after the due date ({{lapse_on}}).\n\nTo renew ({{amount}}):\n{{how_to_pay}}' },
+    workshop_registered: { subject: 'Registered: {{workshop}}', body: 'Hi {{name}},\n\nThank you for registering {{who}} for {{workshop}} on {{when}}.\n\n{{payment}}\n\nIf you can no longer come, please reply to this email so we can offer the place to someone else.' },
     consignment_receipt: { subject: 'Consignment receipt', body: 'Hi {{name}},\n\nThank you for your work. Items received:\n\n{{list}}' },
   },
   public_feed: { show_hours: true, show_closures: true, allowed_origins: ['https://rainmoth.org', 'https://www.rainmoth.org'] },
