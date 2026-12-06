@@ -7,13 +7,8 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "./public", "binding": "ASSETS" },
-  // portal.rainmoth.org is the address for everyone (volunteers, artists, committee).
-  // volunteers.rainmoth.org still works: phones are sent on to portal.rainmoth.org, and the
-  // front desk tablet keeps using it so it stays registered.
-  "routes": [
-    { "pattern": "portal.rainmoth.org", "custom_domain": true },
-    { "pattern": "volunteers.rainmoth.org", "custom_domain": true }
-  ],
+  // portal.rainmoth.org is the one address for everyone (volunteers, artists, committee).
+  "routes": [{ "pattern": "portal.rainmoth.org", "custom_domain": true }],
   "d1_databases": [
     {
       "binding": "DB",

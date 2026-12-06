@@ -97,9 +97,8 @@ npx wrangler secret put BANK_ENC_KEY
 npx wrangler secret put RESEND_API_KEY
 ```
 
-Deploy with `npm run deploy`. The custom domains (`portal.rainmoth.org`, and the old
-`volunteers.rainmoth.org`, kept for the registered desk tablet) are in `wrangler.jsonc`, so the
-deploy connects them.
+Deploy with `npm run deploy`. The custom domain `portal.rainmoth.org` is in `wrangler.jsonc`,
+so the deploy connects it.
 
 ### 2. Email from volunteers@rainmoth.org
 
