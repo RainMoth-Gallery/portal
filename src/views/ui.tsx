@@ -117,7 +117,7 @@ export const Steps: FC<{ total: number; at: number }> = ({ total, at }) => (
   </div>
 );
 
-export const PinPad: FC<{ action: string; title: string; sub: string; error?: string | null; demo: boolean }> = ({ action, title, sub, error, demo }) => (
+export const PinPad: FC<{ action: string; title: string; sub: string; error?: string | null; demo: boolean; hidden?: Record<string, string | number>; children?: Child }> = ({ action, title, sub, error, demo, hidden, children }) => (
   <div class="tablet-center">
     <div class="center">
       <h1>{title}</h1>
@@ -125,6 +125,7 @@ export const PinPad: FC<{ action: string; title: string; sub: string; error?: st
       {error ? <div class="notice notice-warn">{error}</div> : null}
       <form method="post" action={action} class="stack" id="pinform">
         <input type="hidden" name="pin" id="pin" />
+        {Object.entries(hidden ?? {}).map(([k, v]) => <input type="hidden" name={k} value={String(v)} />)}
         <div class="pin-dots" aria-hidden="true">{[0, 1, 2, 3].map((i) => <span data-i={i} />)}</div>
         <div class="pinpad">
           {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Del'].map((k) => (
@@ -134,6 +135,7 @@ export const PinPad: FC<{ action: string; title: string; sub: string; error?: st
         <noscript><input name="pin" inputmode="numeric" maxlength={4} placeholder="PIN" /><button class="btn btn-primary">Continue</button></noscript>
       </form>
       {demo ? <p class="small muted">Demo mode: any 4 digits work.</p> : null}
+      {children}
       {raw(`<script>(function(){var f=document.getElementById('pinform'),p=document.getElementById('pin'),d=f.querySelectorAll('.pin-dots span');function r(){d.forEach(function(s,i){s.className=i<p.value.length?'on':''})}f.querySelectorAll('.pinpad button').forEach(function(b){b.onclick=function(){var k=b.dataset.k;if(k==='Del')p.value=p.value.slice(0,-1);else if(k==='Clear')p.value='';else if(p.value.length<4)p.value+=k;r();if(p.value.length===4)f.submit()}})})();</script>`)}
     </div>
   </div>

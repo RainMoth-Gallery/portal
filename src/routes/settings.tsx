@@ -4,7 +4,7 @@ import type { Child } from 'hono/jsx';
 import type { AppEnv } from '../env';
 import { render, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill, type CommitteeSection } from '../views/ui';
-import { requireSignIn, requirePerm, can } from '../lib/auth';
+import { requireSignIn, requirePerm, can, canEditRoles } from '../lib/auth';
 import { saveSetting } from '../lib/settings';
 import { DEFAULTS, type Settings, type ShiftDef } from '../lib/defaults';
 import { toCents, money } from '../lib/money';
@@ -52,6 +52,7 @@ const ALL_PERMS: [string, string][] = [
   ['reports.manage', 'Update maintenance status'], ['incidents.view', 'Read incident reports'], ['child_safety.view', 'Read child safety concerns'],
   ['money.view', 'See money'], ['money.edit', 'Money settings, payouts, adjustments'], ['banking', 'Take cash for banking (tablet PIN)'],
   ['bank.details', 'Verify artist bank details'], ['website.edit', 'Website editor'], ['artist.self', 'Artist portal'],
+  ['roles.edit', 'Change roles and permissions'],
 ];
 
 const str = (b: Body, k: string) => (typeof b[k] === 'string' ? (b[k] as string).trim() : '');
@@ -63,11 +64,11 @@ const lines = (b: Body, k: string) => str(b, k).split('\n').map((x) => x.trim())
 const list = (v: string) => v.split(',').map((x) => x.trim()).filter(Boolean);
 
 function sectionPerm(section: string): string {
-  return section === 'money' || section === 'receipts' ? 'money.edit' : section === 'roles' ? 'people.manage' : section === 'closures' ? 'roster.manage' : 'settings.edit';
+  return section === 'money' || section === 'receipts' ? 'money.edit' : section === 'roles' ? 'roles.edit' : section === 'closures' ? 'roster.manage' : 'settings.edit';
 }
 
 const Shell = ({ c, section, title, intro, children, save = true }: { c: C; section: string; title: string; intro?: string; children?: Child; save?: boolean }) => {
-  const editable = can(c, sectionPerm(section));
+  const editable = section === 'roles' ? !!c.get('rolesEditable') : can(c, sectionPerm(section));
   const body = (
     <>
       {intro ? <p class="muted">{intro}</p> : null}
@@ -121,6 +122,7 @@ settingsRoutes.get('/:section', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
   const section = c.req.param('section');
+  if (section === 'roles') c.set('rolesEditable', await canEditRoles(c));
   const tz = s.gallery.timezone;
   switch (section) {
     case 'gallery':
@@ -423,7 +425,7 @@ settingsRoutes.get('/:section', async (c) => {
     case 'roles': {
       const roles = Object.keys(s.roles);
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Roles and permissions" intro="People can have several roles. Give someone a role on their page under People. Add a role by typing its name in the last column.">
+        <Shell c={c} section={section} title="Roles and permissions" intro="People can have several roles. Give someone a role on their page under People. Add a role by typing its name in the last column. Only roles with “Change roles and permissions” (normally the chair, treasurer and secretary) can change this page or give anyone a role other than volunteer or artist.">
           <div class="scroll-x"><table class="data"><thead><tr><th>Permission</th>{roles.map((r) => <th>{r.replace(/_/g, ' ')}</th>)}<th><input name="new_role" placeholder="New role" style="min-width:120px" aria-label="New role name" /></th></tr></thead><tbody>
             {ALL_PERMS.map(([p, label]) => (
               <tr><td>{label}<br /><small class="muted">{p}</small></td>{roles.map((r) => <td><input type="checkbox" name={`${r}__${p}`} value="1" checked={s.roles[r].includes(p)} aria-label={`${r}: ${label}`} /></td>)}<td><input type="checkbox" name={`__new__${p}`} value="1" aria-label={`New role: ${label}`} /></td></tr>
@@ -518,7 +520,7 @@ settingsRoutes.post('/workshops/booking/:id/delete', requirePerm('committee.edit
 
 settingsRoutes.post('/:section', async (c) => {
   const section = c.req.param('section');
-  if (!can(c, sectionPerm(section))) return c.redirect(withMsg(`/committee/settings/${section}`, 'You don’t have permission to change this.'));
+  if (!(section === 'roles' ? await canEditRoles(c) : can(c, sectionPerm(section)))) return c.redirect(withMsg(`/committee/settings/${section}`, section === 'roles' ? 'Only the chair, treasurer or secretary can change roles.' : 'You don’t have permission to change this.'));
   const s = c.get('settings');
   const db = c.env.DB;
   const pid = c.get('person')!.id;
@@ -729,6 +731,7 @@ settingsRoutes.post('/:section', async (c) => {
       if (nr && !roles[nr]) roles[nr] = ALL_PERMS.map(([p]) => p).filter((p) => str(b, `__new__${p}`));
       // Safety: someone must still be able to manage people and settings.
       const anyWith = (perm: string) => Object.values(roles).some((ps) => ps.includes(perm));
+      if (!anyWith('roles.edit')) return back('At least one role must keep “Change roles and permissions”.');
       if (!roles.committee || !anyWith('people.manage') || !anyWith('settings.edit') || !anyWith('committee.view')) return back('At least one role must keep “See committee pages”, “Add and remove people” and “Change settings”, so nobody gets locked out.');
       await saveSetting(db, 'roles', roles, pid);
       return back();

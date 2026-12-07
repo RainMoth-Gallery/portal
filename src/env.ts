@@ -14,6 +14,7 @@ export type Bindings = {
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REFRESH_TOKEN?: string;
   TURNSTILE_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
 };
 
 export type Person = {
@@ -41,6 +42,7 @@ export type Variables = {
   onShift: Person[];           // everyone currently on shift on this tablet, in the order they arrived
   pinPerson: Person | null;    // committee/treasurer verified by PIN on the tablet (short-lived)
   demo: boolean;
+  rolesEditable?: boolean;     // Settings › Roles: can this person change roles (set on that page only)
 };
 
 export type AppEnv = { Bindings: Bindings; Variables: Variables };

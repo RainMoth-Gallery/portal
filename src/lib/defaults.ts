@@ -101,9 +101,9 @@ export const DEFAULTS = {
   roles: {
     volunteer: ['roster.self', 'messages', 'guides'],
     committee: ['roster.self', 'messages', 'guides', 'committee.view', 'committee.edit', 'roster.manage', 'people.manage', 'stock.manage', 'sales.fix', 'applications', 'registers', 'settings.edit', 'reports.manage'],
-    treasurer: ['money.view', 'money.edit', 'banking', 'bank.details'],
-    president: ['incidents.view', 'child_safety.view'],
-    secretary: ['incidents.view'],
+    treasurer: ['money.view', 'money.edit', 'banking', 'bank.details', 'roles.edit'],
+    president: ['incidents.view', 'child_safety.view', 'roles.edit'],
+    secretary: ['incidents.view', 'roles.edit'],
     roster_coordinator: ['roster.manage', 'committee.view'],
     child_safe_officer: ['child_safety.view', 'registers'],
     website_editor: ['website.edit'],

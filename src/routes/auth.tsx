@@ -11,6 +11,8 @@ import { DEFAULTS } from '../lib/defaults';
 import { randomToken, randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
 import { audit } from '../lib/audit';
+import { overLimit, hits, addHit, clientIp } from '../lib/ratelimit';
+import { turnstileOk } from '../lib/turnstile';
 
 export const auth = new Hono<AppEnv>();
 
@@ -96,8 +98,13 @@ auth.post('/sign-in', async (c) => {
   const f = await form(c);
   const email = (f.email ?? '').toLowerCase();
   const next = safePath(f.next) ?? '/';
-  const person = await c.env.DB.prepare('SELECT id, name, email FROM people WHERE email = ? AND active = 1').bind(email).first<{ id: number; name: string; email: string }>();
-  if (person) await sendSignIn(c, person, next);
+  const db = c.env.DB;
+  const person = await db.prepare('SELECT id, name, email FROM people WHERE email = ? AND active = 1').bind(email).first<{ id: number; name: string; email: string }>();
+  // Limits: 3 codes an hour per email address, 10 an hour per internet connection.
+  // The page looks the same either way, so the form can't be used to check who is in the portal.
+  if (person && !(await overLimit(db, `signin:ip:${clientIp(c)}`, 10, 60)) && !(await overLimit(db, `signin:email:${email}`, 3, 60))) {
+    await sendSignIn(c, person, next);
+  }
   rememberEmail(c, email);
   // Same answer either way, so the form can't be used to check who is in the portal.
   return codePage(c, email, next);
@@ -107,6 +114,9 @@ auth.post('/sign-in/code', async (c) => {
   const f = await form(c);
   const email = (f.email ?? '').toLowerCase();
   const next = safePath(f.next);
+  if (await overLimit(c.env.DB, `code:ip:${clientIp(c)}`, 20, 60)) {
+    return codePage(c, email, next ?? '/', 'Too many tries from this connection. Please wait an hour, or tap the link in the email instead.');
+  }
   const person = await c.env.DB.prepare('SELECT id FROM people WHERE email = ? AND active = 1').bind(email).first<{ id: number }>();
   const result = person ? await useLoginCode(c.env.DB, person.id, f.code ?? '') : 'none';
   if (result === 'wrong') return codePage(c, email, next ?? '/', 'That code is not right. Check the latest email and try again.');
@@ -160,6 +170,7 @@ auth.get('/join', (c) => {
         <label class="field">Membership<select name="type">{s.membership.types.map((t) => <option value={t.id}>{t.name}, ${(t.fee_cents / 100).toFixed(2)} a year</option>)}</select></label>
         <div aria-hidden="true" style="position:absolute;left:-5000px"><label>Leave empty<input name="website_url_confirm" tabindex={-1} autocomplete="off" /></label></div>
         <p class="small muted">If you join part-way through the year you pay only for the months left. We'll email you how to pay.</p>
+        {c.env.TURNSTILE_SITE_KEY ? <>{raw('<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>')}<div class="cf-turnstile" data-sitekey={c.env.TURNSTILE_SITE_KEY}></div></> : null}
         <button class="btn btn-primary btn-big">Apply to join</button>
       </form>
     </PhoneShell>
@@ -171,6 +182,9 @@ auth.post('/join', async (c) => {
   const db = c.env.DB;
   const f = await form(c);
   if (f.website_url_confirm) return c.redirect('/join/thanks'); // spam trap
+  if (!(await turnstileOk(c.env.TURNSTILE_SECRET, f['cf-turnstile-response'] ?? '', clientIp(c)))) return c.redirect('/join?msg=' + encodeURIComponent('The spam check didn’t work. Please try again.'));
+  // At most 5 applications an hour from one internet connection.
+  if (await overLimit(db, `join:ip:${clientIp(c)}`, 5, 60)) return c.redirect('/join?msg=' + encodeURIComponent('We’ve had several applications from this connection. Please try again in an hour, or ask at the gallery.'));
   const email = (f.email ?? '').toLowerCase();
   if (!f.name || !f.town || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return c.redirect('/join?msg=' + encodeURIComponent('Please fill in your name, email and town.'));
   const recent = await db.prepare(`SELECT COUNT(*) AS n FROM members WHERE email = ? AND applied_at > datetime('now', '-1 day')`).bind(email).first<{ n: number }>();
@@ -222,9 +236,15 @@ auth.get('/desk/setup', (c) =>
 auth.post('/desk/setup', async (c) => {
   const f = await form(c);
   const db = c.env.DB;
+  // 5 wrong codes in 30 minutes cancels every open setup code, so codes can't be guessed.
+  if ((await hits(db, 'setup:fail', 30)) >= 5) return c.redirect('/desk/setup?msg=' + encodeURIComponent('Too many wrong codes. Wait 30 minutes, then ask a committee member for a new code.'));
   const h = await sha256(f.code ?? '');
   const row = await db.prepare(`SELECT created_by FROM device_setup_codes WHERE code_hash = ? AND used_at IS NULL AND expires_at > datetime('now')`).bind(h).first<{ created_by: number }>();
-  if (!row) return c.redirect('/desk/setup?msg=' + encodeURIComponent('That code is wrong or has expired.'));
+  if (!row) {
+    await addHit(db, 'setup:fail');
+    if ((await hits(db, 'setup:fail', 30)) >= 5) await db.prepare(`UPDATE device_setup_codes SET used_at = datetime('now') WHERE used_at IS NULL`).run();
+    return c.redirect('/desk/setup?msg=' + encodeURIComponent('That code is wrong or has expired.'));
+  }
   const key = randomToken(32);
   const res = await db.prepare('INSERT INTO devices (name, key_hash, registered_by) VALUES (?, ?, ?)').bind(f.name || 'Gallery desk tablet', await sha256(key), row.created_by).run();
   await db.prepare(`UPDATE device_setup_codes SET used_at = datetime('now') WHERE code_hash = ?`).bind(h).run();

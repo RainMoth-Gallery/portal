@@ -146,6 +146,8 @@ export async function endAllSessions(db: D1Database, personId: number) {
 
 /** A sign-in link token plus a 6-digit code for the same sign-in. Either one works, once. */
 export async function createLoginToken(db: D1Database, personId: number, minutes = 15): Promise<{ token: string; code: string }> {
+  // Only the newest code and link work: older unused ones are cancelled, so codes can't pile up.
+  await db.prepare('UPDATE login_tokens SET used_at = ? WHERE person_id = ? AND used_at IS NULL').bind(isoNow(), personId).run();
   const token = randomToken();
   const code = randomDigits(6);
   await db
@@ -213,6 +215,22 @@ export function clearPinCookie(c: Context<AppEnv>) {
 
 function secureCookies(c: Context<AppEnv>) {
   return new URL(c.req.url).protocol === 'https:';
+}
+
+/** Roles anyone with "Add and remove people" may give or take away. Every other role needs "roles.edit". */
+export const EVERYDAY_ROLES = ['volunteer', 'artist'];
+
+/**
+ * Can this person change roles (other than volunteer and artist)? Normally only the chair, treasurer
+ * and secretary ("roles.edit"). Safety net: if nobody active holds roles.edit, anyone with
+ * "Add and remove people" can, so the committee can never be locked out.
+ */
+export async function canEditRoles(c: Context<AppEnv>): Promise<boolean> {
+  if (can(c, 'roles.edit')) return true;
+  if (!can(c, 'people.manage')) return false;
+  const holders = Object.entries(c.get('settings').roles).filter(([, perms]) => perms.includes('roles.edit')).map(([r]) => r);
+  const rows = (await c.env.DB.prepare('SELECT roles FROM people WHERE active = 1').all<{ roles: string }>()).results ?? [];
+  return !rows.some((r) => safeJson<string[]>(r.roles, []).some((x) => holders.includes(x)));
 }
 
 // ---- Guards ----

@@ -4,10 +4,11 @@
 import type { Context, Hono } from 'hono';
 import type { AppEnv, Person } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { TabletShell, Flash, Tip, Steps, MoneyInput, Done, Pill } from '../views/ui';
+import { TabletShell, Flash, Tip, Steps, MoneyInput, Done, Pill, PinPad } from '../views/ui';
+import { hashPin, verifyPin } from '../lib/crypto';
 import { getPerson } from '../lib/auth';
 import { buildRoster, currentSlot } from '../lib/roster';
-import { today, nowParts, prettyDate, prettyTime, prettyStamp } from '../lib/time';
+import { today, nowParts, prettyDate, prettyTime, prettyStamp, isoIn } from '../lib/time';
 import { toCents, money } from '../lib/money';
 import { tinBalance, addCash, eftposSince, cashSalesSince, recordCount, tinHasHistory } from '../lib/cash';
 import { audit } from '../lib/audit';
@@ -35,6 +36,104 @@ const Icon = ({ name }: { name: string }) => (
   <svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d={ICONS[name]} /></svg>
 );
 
+
+// ---------- Volunteer tablet PINs ----------
+const PIN_TRIES = 5;
+const PIN_LOCK_MINUTES = 15;
+
+async function pinRow(c: C, personId: number) {
+  return c.env.DB.prepare('SELECT pin_hash, pin_fails, pin_locked_until FROM people WHERE id = ?').bind(personId).first<{ pin_hash: string | null; pin_fails: number; pin_locked_until: string | null }>();
+}
+
+const lockedMsg = (p: Person) => `Too many wrong tries. ${first(p)}'s PIN is locked for ${PIN_LOCK_MINUTES} minutes. A committee member can clear it on ${first(p)}'s page under People.`;
+
+function newPinProblem(pin?: string, pin2?: string): string | null {
+  if (!/^\d{4}$/.test(pin ?? '')) return 'The PIN must be exactly 4 numbers.';
+  if (pin !== pin2) return 'The two PINs don’t match. Please type them again.';
+  if (/^(\d)\1{3}$/.test(pin!) || ['1234', '4321', '0123', '9876'].includes(pin!)) return 'That PIN is too easy to guess. Please choose another.';
+  return null;
+}
+
+async function savePin(c: C, personId: number, pin: string, action: string) {
+  await c.env.DB.prepare('UPDATE people SET pin_hash = ?, pin_fails = 0, pin_locked_until = NULL WHERE id = ?').bind(await hashPin(pin), personId).run();
+  await audit(c.env.DB, { personId, deviceId: c.get('device')?.id, action, entity: 'person', entityId: personId });
+}
+
+/** Check a person's own PIN. 5 wrong tries locks that person's PIN for 15 minutes. */
+async function checkOwnPin(c: C, person: Person, pin: string): Promise<'ok' | string> {
+  const db = c.env.DB;
+  const row = await pinRow(c, person.id);
+  if (!row?.pin_hash) return 'No PIN is set yet.';
+  const nowIso = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  if (row.pin_locked_until && row.pin_locked_until > nowIso) return lockedMsg(person);
+  if (c.get('demo') ? /^\d{4}$/.test(pin) : await verifyPin(pin, row.pin_hash)) {
+    if (row.pin_fails) await db.prepare('UPDATE people SET pin_fails = 0, pin_locked_until = NULL WHERE id = ?').bind(person.id).run();
+    return 'ok';
+  }
+  const fails = (row.pin_fails ?? 0) + 1;
+  const lock = fails >= PIN_TRIES;
+  await db.prepare('UPDATE people SET pin_fails = ?, pin_locked_until = ? WHERE id = ?').bind(lock ? 0 : fails, lock ? isoIn(PIN_LOCK_MINUTES) : null, person.id).run();
+  await audit(db, { personId: person.id, deviceId: c.get('device')?.id, action: 'pin.fail', entity: 'person', entityId: person.id });
+  return lock ? lockedMsg(person) : `That PIN isn’t right. ${PIN_TRIES - fails} ${PIN_TRIES - fails === 1 ? 'try' : 'tries'} left.`;
+}
+
+const pinFields = { type: 'password', inputmode: 'numeric', pattern: '[0-9]{4}', maxlength: 4, required: true, autocomplete: 'off', 'data-bwignore': 'true', 'data-1p-ignore': true, 'data-lpignore': 'true', style: 'font-size:28px;letter-spacing:8px;text-align:center;max-width:220px' } as const;
+
+/** The page straight after choosing a name: enter your PIN, or set one if you don't have one yet. */
+async function pinStep(c: C, person: Person, slot: string, error?: string) {
+  const row = await pinRow(c, person.id);
+  const back = <a class="btn-link center" href="/desk/who">Not {first(person)}? Go back</a>;
+  if (!row?.pin_hash) {
+    return render(c, 'Set your PIN', (
+      <TabletShell title="Set your PIN" right={person.name}>
+        <div class="tablet-center"><div class="stack-lg" style="width:min(560px,100%)">
+          <div class="stack">
+            <h1 style="font-size:34px">{first(person)}, choose a 4-number PIN</h1>
+            <p style="font-size:19px">You'll enter it each time you start or join a shift on this tablet. Keep it to yourself.</p>
+          </div>
+          <Flash msg={error ?? null} kind="warn" />
+          <form method="post" action="/desk/who/set" class="stack">
+            <input type="hidden" name="person" value={person.id} /><input type="hidden" name="slot" value={slot} />
+            <label class="field" style="font-size:20px">New PIN<input name="pin" {...pinFields} /></label>
+            <label class="field" style="font-size:20px">Type it again<input name="pin2" {...pinFields} /></label>
+            <button class="btn btn-primary btn-big">Save PIN and continue</button>
+          </form>
+          {back}
+        </div></div>
+      </TabletShell>
+    ));
+  }
+  return render(c, 'Your PIN', (
+    <TabletShell title="Your PIN" right={person.name}>
+      <PinPad action="/desk/who/pin" title={`${first(person)}, enter your PIN`} sub="Your own 4-number tablet PIN." error={error ?? null} demo={c.get('demo')} hidden={{ person: person.id, slot }}>
+        <div class="stack" style="margin-top:20px">
+          <form method="post" action="/desk/who/change"><input type="hidden" name="person" value={person.id} /><input type="hidden" name="slot" value={slot} /><button class="btn">Change my PIN</button></form>
+          <p class="small muted">Forgotten it? A committee member can clear it on your page under People, then you choose a new one here.</p>
+          {back}
+        </div>
+      </PinPad>
+    </TabletShell>
+  ));
+}
+
+function changePinPage(c: C, person: Person, slot: string, error?: string) {
+  return render(c, 'Change my PIN', (
+    <TabletShell title="Change my PIN" right={person.name}>
+      <div class="tablet-center"><div class="stack-lg" style="width:min(560px,100%)">
+        <h1 style="font-size:34px">Change {first(person)}'s PIN</h1>
+        <Flash msg={error ?? null} kind="warn" />
+        <form method="post" action="/desk/who/change" class="stack">
+          <input type="hidden" name="person" value={person.id} /><input type="hidden" name="slot" value={slot} />
+          <label class="field" style="font-size:20px">Current PIN<input name="current" {...pinFields} /></label>
+          <label class="field" style="font-size:20px">New PIN<input name="pin" {...pinFields} /></label>
+          <label class="field" style="font-size:20px">Type the new PIN again<input name="pin2" {...pinFields} /></label>
+          <button class="btn btn-primary btn-big">Save PIN and continue</button>
+        </form>
+        <a class="btn-link center" href="/desk/who">Cancel</a>
+      </div></div>
+    </TabletShell>
+  ));
+}
 
 /** Sales and Visitors need someone on shift, so every sale and visitor is recorded against a shift. */
 export const requireShift = async (c: C, next: () => Promise<void>) => {
@@ -300,20 +399,61 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     ));
   });
 
+  // After choosing their name, each volunteer enters their own 4-digit tablet PIN.
+  // No PIN yet: they set one here. "Change my PIN" is on the same page.
   desk.post('/who', async (c) => {
     const f = await form(c);
     const person = await getPerson(c.env.DB, Number(f.person));
     if (!person?.active) return c.redirect('/desk/who');
-    const existing = await openLogFor(c, person.id);
-    if (existing) return c.redirect(withMsg('/desk', `${first(person)}, you're already on shift.`));
+    if (await openLogFor(c, person.id)) return c.redirect(withMsg('/desk', `${first(person)}, you're already on shift.`));
+    return pinStep(c, person, f.slot ?? '');
+  });
+
+  desk.post('/who/pin', async (c) => {
+    const f = await form(c);
+    const person = await getPerson(c.env.DB, Number(f.person));
+    if (!person?.active) return c.redirect('/desk/who');
+    const check = await checkOwnPin(c, person, f.pin ?? '');
+    if (check !== 'ok') return pinStep(c, person, f.slot ?? '', check);
+    return beginShift(c, person, f.slot);
+  });
+
+  desk.post('/who/set', async (c) => {
+    const f = await form(c);
+    const person = await getPerson(c.env.DB, Number(f.person));
+    if (!person?.active) return c.redirect('/desk/who');
+    const row = await pinRow(c, person.id);
+    if (row?.pin_hash) return pinStep(c, person, f.slot ?? '');
+    const bad = newPinProblem(f.pin, f.pin2);
+    if (bad) return pinStep(c, person, f.slot ?? '', bad);
+    await savePin(c, person.id, f.pin!, 'person.pin_set');
+    return beginShift(c, person, f.slot);
+  });
+
+  desk.post('/who/change', async (c) => {
+    const f = await form(c);
+    const person = await getPerson(c.env.DB, Number(f.person));
+    if (!person?.active) return c.redirect('/desk/who');
+    if (!f.current) return changePinPage(c, person, f.slot ?? '');
+    const check = await checkOwnPin(c, person, f.current);
+    if (check !== 'ok') return changePinPage(c, person, f.slot ?? '', check === 'locked' ? lockedMsg(person) : 'Your current PIN isn’t right.');
+    const bad = newPinProblem(f.pin, f.pin2);
+    if (bad) return changePinPage(c, person, f.slot ?? '', bad);
+    await savePin(c, person.id, f.pin!, 'person.pin_change');
+    return beginShift(c, person, f.slot);
+  });
+
+  /** Start or join the shift once the PIN is checked. */
+  const beginShift = async (c: C, person: Person, slot: string | undefined) => {
+    if (await openLogFor(c, person.id)) return c.redirect(withMsg('/desk', `${first(person)}, you're already on shift.`));
     const state = await galleryState(c);
     if (state.open) {
-      const id = await newLog(c, person.id, 'join', f.slot);
+      const id = await newLog(c, person.id, 'join', slot);
       return c.redirect(`/desk/joined?log=${id}`);
     }
-    const id = await newLog(c, person.id, 'open', f.slot);
+    const id = await newLog(c, person.id, 'open', slot);
     return c.redirect(`/desk/start?log=${id}&step=1`);
-  });
+  };
 
   // Joined: show the handover notes and mark them read for this person
   desk.get('/joined', async (c) => {

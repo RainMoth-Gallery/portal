@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill } from '../views/ui';
-import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken } from '../lib/auth';
+import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, EVERYDAY_ROLES } from '../lib/auth';
 import { buildRoster, materialiseRegulars } from '../lib/roster';
 import { today, addDays, startOfWeek, prettyDate, prettyStamp, dayName, monthName } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
@@ -24,7 +24,9 @@ type C = Context<AppEnv>;
 const me = (c: C) => c.get('person')!;
 const edit = (c: C) => can(c, 'committee.edit') || can(c, 'roster.manage');
 const csvCell = (v: unknown) => {
-  const s = v == null ? '' : String(v);
+  let s = v == null ? '' : String(v);
+  // Text starting with = + - @ would run as a formula in Excel, so it is marked as plain text.
+  if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export function toCsv(rows: Record<string, unknown>[]): string {
@@ -752,6 +754,7 @@ committee.post('/volunteers', requirePerm('people.manage'), async (c) => {
   const exists = await c.env.DB.prepare('SELECT id FROM people WHERE email = ?').bind(email).first<{ id: number }>();
   if (exists) return c.redirect(withMsg(`/committee/people/${exists.id}`, 'Someone with that email already has a portal login. Here they are.'));
   const roles = Object.keys(s.roles).filter((r) => f[`role_${r}`]);
+  if (!(await rolesChangeAllowed(c, [], roles.length ? roles : ['volunteer']))) return c.redirect(withMsg(back, ROLES_REFUSED));
   const r = await c.env.DB.prepare(`INSERT INTO people (name, email, phone, roles, inducted) VALUES (?, ?, ?, ?, ?)`)
     .bind(f.name, email, f.phone || null, JSON.stringify(roles.length ? roles : ['volunteer']), f.skip_induction ? 1 : 0).run();
   const id = Number(r.meta.last_row_id);
@@ -771,6 +774,15 @@ committee.post('/volunteers', requirePerm('people.manage'), async (c) => {
 
 const backTo = (id: number, m: string) => withMsg(`/committee/people/${id}`, m);
 
+const ROLES_REFUSED = 'Not saved: only the chair, treasurer or secretary can give or take away roles other than volunteer and artist.';
+
+/** Volunteer and artist can be changed by anyone who manages people; other roles need "Change roles". */
+async function rolesChangeAllowed(c: Parameters<typeof canEditRoles>[0], before: string[], after: string[]): Promise<boolean> {
+  const changed = [...before.filter((r) => !after.includes(r)), ...after.filter((r) => !before.includes(r))];
+  if (changed.every((r) => EVERYDAY_ROLES.includes(r))) return true;
+  return canEditRoles(c);
+}
+
 committee.post('/volunteers/:id/roles', requirePerm('people.manage'), async (c) => {
   const s = c.get('settings');
   const f = await form(c);
@@ -780,19 +792,19 @@ committee.post('/volunteers/:id/roles', requirePerm('people.manage'), async (c) 
   // Don't let someone lock the committee out by removing their own committee role.
   if (id === me(c).id && !roles.includes('committee') && JSON.parse(before?.roles ?? '[]').includes('committee')) return c.redirect(backTo(id, 'Not saved: you can’t remove your own committee role. Ask another committee member.'));
   const saved = roles.length ? roles : ['volunteer'];
+  const was: string[] = JSON.parse(before?.roles ?? '[]');
+  if (!(await rolesChangeAllowed(c, was, saved))) return c.redirect(backTo(id, ROLES_REFUSED));
   await c.env.DB.prepare('UPDATE people SET roles = ? WHERE id = ?').bind(JSON.stringify(saved), id).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'person.roles', entity: 'person', entityId: id, before: before?.roles, after: { roles: saved } });
   return c.redirect(backTo(id, 'Roles saved.'));
 });
 
-committee.post('/volunteers/:id/pin', requirePerm('people.manage'), async (c) => {
-  const f = await form(c);
+// Each person sets their own tablet PIN at the tablet. The committee can only clear a forgotten one.
+committee.post('/volunteers/:id/pin/clear', requirePerm('people.manage'), async (c) => {
   const id = Number(c.req.param('id'));
-  if (!/^\d{4}$/.test(f.pin ?? '')) return c.redirect(backTo(id, 'Not saved: the PIN must be exactly 4 digits.'));
-  const { hashPin } = await import('../lib/crypto');
-  await c.env.DB.prepare('UPDATE people SET pin_hash = ? WHERE id = ?').bind(await hashPin(f.pin), id).run();
-  await audit(c.env.DB, { personId: me(c).id, action: 'person.pin', entity: 'person', entityId: id });
-  return c.redirect(backTo(id, 'PIN saved. It works on the tablet straight away.'));
+  await c.env.DB.prepare('UPDATE people SET pin_hash = NULL, pin_fails = 0, pin_locked_until = NULL WHERE id = ?').bind(id).run();
+  await audit(c.env.DB, { personId: me(c).id, action: 'person.pin_clear', entity: 'person', entityId: id });
+  return c.redirect(backTo(id, 'PIN cleared. They choose a new one next time they pick their name on the tablet.'));
 });
 
 committee.post('/volunteers/:id/remove', requirePerm('people.manage'), async (c) => {

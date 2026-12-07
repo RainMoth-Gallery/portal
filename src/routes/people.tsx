@@ -213,7 +213,7 @@ people.get('/:id{[0-9]+}', async (c) => {
           <dl class="facts">
             <dt>Status</dt><dd>{p.active ? 'Can sign in' : 'Access removed'}</dd>
             <dt>Last seen</dt><dd>{p.last_seen_at ? prettyStamp(p.last_seen_at, tz) : 'Never signed in'}</dd>
-            <dt>Tablet PIN</dt><dd>{p.has_pin ? 'Set' : 'Not set (only committee and treasurer need one)'}</dd>
+            <dt>Tablet PIN</dt><dd>{p.has_pin ? 'Set' : 'Not set yet. They choose one on the tablet after picking their name.'}</dd>
             <dt>Emails turned off</dt><dd>{(() => { const pr = parsePrefs(p.email_prefs); const off = OPTIONAL_EMAILS.filter((o) => pr[o.key] === false).map((o) => o.label); return off.length ? off.join(', ') : 'None'; })()}</dd>
           </dl>
           {ed && p.email && areas.some((a) => a !== 'artist') ? (
@@ -233,10 +233,12 @@ people.get('/:id{[0-9]+}', async (c) => {
                   <RoleTicks c={c} checked={roles} />
                   <div><button class="btn btn-sm">Save roles</button></div>
                 </form>
-                <form method="post" action={`/committee/volunteers/${id}/pin`} class="row" style="align-items:end">
-                  <label class="field">{p.has_pin ? 'New tablet PIN' : 'Tablet PIN'}<input type="text" name="pin" inputmode="numeric" maxlength={4} placeholder="4 digits" style="max-width:200px;-webkit-text-security:disc" data-form-type="other" {...noFill} /></label>
-                  <button class="btn btn-sm">{p.has_pin ? 'Change PIN' : 'Set PIN'}</button>
-                </form>
+                {p.has_pin ? (
+                  <form method="post" action={`/committee/volunteers/${id}/pin/clear`} class="row" style="align-items:center">
+                    <span class="muted">Forgotten their tablet PIN?</span>
+                    <button class="btn btn-sm">Clear PIN</button>
+                  </form>
+                ) : null}
                 <div class="row">
                   {p.active && p.email ? <form method="post" action={`/committee/volunteers/${id}/link`}><button class="btn btn-sm">Email a sign-in link</button></form> : null}
                   {p.active ? <form method="post" action={`/committee/volunteers/${id}/remove`}><button class="btn btn-sm btn-danger">Remove access</button></form>

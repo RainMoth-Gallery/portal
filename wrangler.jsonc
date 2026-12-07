@@ -29,7 +29,10 @@
     // Settings › Google Drive and Sheets. Never Drive root.
     "GOOGLE_DRIVE_ROOT_FOLDER_ID": "",
     // "true" only for demos: no sign-in needed, PIN screens accept any 4 digits, access notes shown.
-    "DEMO_MODE": "false"
+    "DEMO_MODE": "false",
+    // Cloudflare Turnstile site key for the spam check on /join (public, not a secret). Empty = off.
+    // Needs the TURNSTILE_SECRET secret too.
+    "TURNSTILE_SITE_KEY": ""
   },
   "triggers": {
     // Every 5 minutes: not-opened / lone-volunteer alerts, scheduled emails, Sheets mirror.
@@ -39,5 +42,5 @@
   // Secrets (never committed) — set with `npx wrangler secret put NAME`:
   //   SESSION_SECRET, BANK_ENC_KEY, RESEND_API_KEY,
   //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
-  //   TURNSTILE_SECRET (optional: spam check on the website's application form)
+  //   TURNSTILE_SECRET (optional: spam check on /join and the website's application form)
 }

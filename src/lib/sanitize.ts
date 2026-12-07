@@ -26,6 +26,17 @@ function safeUrl(u: string | null, images = false): string | null {
 }
 
 export function sanitizeHtml(html: string): string {
+  // Run until nothing changes, so removing one tag can't join the pieces of another (e.g. <<x>script>).
+  let out = html;
+  for (let i = 0; i < 10; i++) {
+    const next = sanitizeOnce(out);
+    if (next === out) return out;
+    out = next;
+  }
+  return escapeHtml(out);
+}
+
+function sanitizeOnce(html: string): string {
   return html
     .replace(/<!--[\s\S]*?-->/g, '')
     .replace(DROP_WITH_CONTENT, '')

@@ -1,5 +1,6 @@
 // Scheduled jobs — run by the Cloudflare cron trigger every 5 minutes.
 // Each alert is recorded in alerts_sent so it is only ever sent once.
+import { clearOldHits } from './ratelimit';
 import type { Bindings } from '../env';
 import type { Settings } from './defaults';
 import { loadSettings } from './settings';
@@ -189,6 +190,7 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
 
 async function cleanup(db: D1Database, s: Settings) {
   const months = (m: number) => `-${Math.max(1, Math.round(m))} months`;
+  await clearOldHits(db);
   await db.prepare(`DELETE FROM visitor_entries WHERE at < datetime('now', ?)`).bind(months(s.privacy.visitors_months)).run();
   await db.prepare(`DELETE FROM reports WHERE kind = 'incident' AND created_at < datetime('now', ?)`).bind(months(s.privacy.incidents_months)).run();
   await db.prepare(`DELETE FROM applications WHERE status = 'declined' AND created_at < datetime('now', ?)`).bind(months(s.privacy.applications_months)).run();

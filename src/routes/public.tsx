@@ -5,6 +5,8 @@ import { cors } from 'hono/cors';
 import type { AppEnv } from '../env';
 import { today, addDays, weekday } from '../lib/time';
 import { sendTemplate, recipientsFor, sendEmail } from '../lib/email';
+import { turnstileOk } from '../lib/turnstile';
+import { overLimit, clientIp } from '../lib/ratelimit';
 
 export const publicApi = new Hono<AppEnv>();
 
@@ -48,11 +50,6 @@ publicApi.get('/calls', async (c) => {
   return c.json({ calls: rows });
 });
 
-async function turnstileOk(secret: string | undefined, token: string, ip: string | undefined): Promise<boolean> {
-  if (!secret) return true; // optional — switch on by adding the TURNSTILE_SECRET secret
-  const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: new URLSearchParams({ secret, response: token, ...(ip ? { remoteip: ip } : {}) }) });
-  return ((await res.json()) as { success: boolean }).success;
-}
 
 const MAX_IMAGES = 6;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -71,6 +68,7 @@ publicApi.post('/apply', async (c) => {
   };
   if (str('website_url_confirm')) return reply(true, 'Thank you.'); // honeypot
   if (!(await turnstileOk(c.env.TURNSTILE_SECRET, str('cf-turnstile-response'), c.req.header('cf-connecting-ip')))) return reply(false, 'The spam check failed. Please try again.');
+  if (await overLimit(db, `apply:ip:${clientIp(c)}`, 5, 60)) return reply(false, 'We have had several applications from this connection. Please try again in an hour.');
   const callId = Number(str('call_id'));
   const call = await db.prepare('SELECT id, title FROM calls WHERE id = ? AND live = 1 AND (closes_on IS NULL OR closes_on >= ?)').bind(callId, today(s.gallery.timezone)).first<{ id: number; title: string }>();
   if (!call) return reply(false, 'This call for artists has closed.');

@@ -208,3 +208,19 @@ describe('email settings', () => {
     expect(prefsFromForm({ pref_weekly_digest: '1' }, {}, ['committee']).weekly_digest).toBeUndefined();
   });
 });
+
+import { sanitizeHtml as _san } from '../src/lib/sanitize';
+import { toCsv as _csv } from '../src/routes/committee';
+describe('security fixes', () => {
+  it('guide cleaner cannot be tricked into making a script', () => {
+    for (const bad of ['<<x>script>alert(1)<</x>/script>', '<<x>img src=x onerror=alert(1)>', '<scr<script>ipt>alert(1)</script>']) {
+      const out = _san(bad);
+      expect(out).not.toMatch(/<script|onerror/i);
+    }
+    expect(_san('<p>Hello <b>there</b></p>')).toBe('<p>Hello <b>there</b></p>');
+  });
+  it('CSV marks formulas as text', () => {
+    expect(_csv([{ name: '=HYPERLINK("x")', n: -5 }])).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(_csv([{ name: '=1+1', n: -5 }]).split('\n')[1]).toBe("'=1+1,-5");
+  });
+});
