@@ -4,12 +4,13 @@ import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, EVERYDAY_ROLES } from '../lib/auth';
-import { buildRoster, materialiseRegulars } from '../lib/roster';
-import { today, addDays, startOfWeek, prettyDate, prettyStamp, dayName, monthName } from '../lib/time';
+import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor } from '../lib/roster';
+import { shiftMax, type Settings } from '../lib/defaults';
+import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
-import { sendTemplate, recipientsFor } from '../lib/email';
+import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
 import { MessageList } from './shared';
@@ -83,7 +84,11 @@ async function RosterStrip({ c, weeksAhead = 5 }: { c: C; weeksAhead?: number })
                   {d.closed ? <small class="muted">{d.closureReason ?? 'Closed'}</small> : null}
                   {!d.closed && !d.slots.length ? <small class="muted">Closed</small> : null}
                   {!d.closed ? d.slots.map((x) => (
-                    <span class={`chip ${x.open > 0 ? (x.past ? 'missed' : 'open') : ''}`}><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || (x.past ? 'Nobody' : 'Needs someone')}</span></span>
+                    edit(c) && !x.past ? (
+                      <a class={`chip ${x.open > 0 ? 'open' : ''}`} href={`/committee/roster/shift?date=${x.date}&slot=${encodeURIComponent(x.slot)}`} title="Change who is on this shift"><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || 'Needs someone'}</span></a>
+                    ) : (
+                      <span class={`chip ${x.open > 0 ? (x.past ? 'missed' : 'open') : ''}`}><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || (x.past ? 'Nobody' : 'Needs someone')}</span></span>
+                    )
                   )) : null}
                 </div>
               ))}
@@ -197,7 +202,7 @@ committee.get('/roster', async (c) => {
         </section>
       ) : null}
       <section class="box">
-        <div class="row" style="justify-content:space-between"><h2>Next 6 weeks</h2><span class="small muted">Red = still needs someone. Black = nobody came.</span></div>
+        <div class="row" style="justify-content:space-between"><h2>Next 6 weeks</h2><span class="small muted">Red = still needs someone. Black = nobody came.{edit(c) ? ' Click a shift to change who is on it.' : ''}</span></div>
         <RosterStrip c={c} />
         <div class="row">
           <a class="btn btn-primary btn-sm" href="/roster?all=1">Fill or change shifts</a>
@@ -209,6 +214,162 @@ committee.get('/roster', async (c) => {
     </CommitteeShell>
   ));
 });
+
+// ---------- One shift: put people on, take them off, swap ----------
+type OnShift = { id: number; date: string; slot: string; person_id: number; source: string; name: string; email: string | null; inducted: number };
+
+function shiftText(s: Settings, date: string, slot: string) {
+  const def = shiftsForDate(s, date).find((d) => d.id === slot);
+  return `${prettyDate(date, true)}, ${def ? `${prettyTime(def.start)} – ${prettyTime(def.end)}` : slot}`;
+}
+
+async function tellPerson(c: C, to: { name: string; email: string | null }, on: boolean, date: string, slot: string) {
+  if (!to.email) return;
+  const s = c.get('settings');
+  const when = shiftText(s, date, slot);
+  const first = to.name.split(' ')[0];
+  if (on) {
+    await sendEmail(c.env, s, to.email, `You're on the roster: ${when}`, `Hi ${first},\n\nThe committee has put you on the roster for ${when}.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts\n\nIf you can't make it, ask for a swap in the portal or reply to this email.`);
+  } else {
+    await sendEmail(c.env, s, to.email, `You're off the roster: ${when}`, `Hi ${first},\n\nThe committee has taken you off the roster for ${when}. You don't need to come in for that shift.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts`);
+  }
+}
+
+const shiftUrl = (date: string, slot: string, m?: string) => {
+  const u = `/committee/roster/shift?date=${date}&slot=${encodeURIComponent(slot)}`;
+  return m ? withMsg(u, m) : u;
+};
+
+async function onShift(db: D1Database, where: string, ...binds: unknown[]) {
+  return db.prepare(`SELECT s.id, s.date, s.slot, s.person_id, s.source, p.name, p.email, p.inducted FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE ${where}`).bind(...binds);
+}
+
+committee.get('/roster/shift', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster');
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const date = c.req.query('date') ?? '';
+  const slot = c.req.query('slot') ?? '';
+  const def = /^\d{4}-\d{2}-\d{2}$/.test(date) ? shiftsForDate(s, date).find((d) => d.id === slot) : undefined;
+  if (!def) return c.redirect(withMsg('/committee/roster', 'That shift is not in the opening hours.'));
+  const past = date < today(s.gallery.timezone);
+  const closed = await closureFor(db, date);
+  const people = (await (await onShift(db, 's.date = ? AND s.slot = ? ORDER BY s.created_at', date, slot)).all<OnShift>()).results ?? [];
+  const max = shiftMax(def);
+  const vols = ((await db.prepare(`SELECT id, name, inducted, roles FROM people WHERE active = 1 ORDER BY name`).all<{ id: number; name: string; inducted: number; roles: string }>()).results ?? [])
+    .filter((v) => JSON.parse(v.roles || '[]').includes('volunteer') && !people.some((p) => p.person_id === v.id));
+  const opt = (v: { id: number; name: string; inducted: number }) => <option value={v.id}>{v.name}{v.inducted ? '' : ' (in induction)'}</option>;
+  const tick = <label class="check small"><input type="checkbox" name="tell" value="1" checked />Email them about the change</label>;
+  return render(c, 'Change a shift', (
+    <CommitteeShell active="Roster" tab="Calendar">
+      <p><a href="/committee/roster">‹ Roster</a></p>
+      <h1>{shiftText(s, date, slot)}</h1>
+      <Flash msg={msg(c)} />
+      {past ? <p class="muted">This shift has passed, so it can't be changed here.</p> : null}
+      {closed ? <p><Pill color="mustard">Gallery closed: {closed}</Pill></p> : null}
+      <section class="box stack">
+        <h2>On this shift</h2>
+        <p class="small muted">{def.volunteers} needed, {max} at most. {people.length} on.</p>
+        {people.length === 0 ? <p class="muted">Nobody yet.</p> : null}
+        {people.map((p) => (
+          <div class="todo">
+            <div><b>{p.name}</b><small class="muted">{p.source === 'regular' ? 'Regular shift' : p.source === 'swap' ? 'Took it in a swap' : p.source === 'coordinator' ? 'Put on by the committee' : 'Picked it themselves'}{p.inducted ? '' : ' · in induction'}</small></div>
+            {past ? null : (
+              <div class="row">
+                {vols.length ? (
+                  <form method="post" action={`/committee/roster/signup/${p.id}/replace`} class="row">
+                    <select name="person_id" aria-label={`Swap ${p.name} for`} required><option value="">Swap for…</option>{vols.map(opt)}</select>
+                    <input type="hidden" name="tell" value="1" />
+                    <button class="btn btn-sm">Swap</button>
+                  </form>
+                ) : null}
+                <form method="post" action={`/committee/roster/signup/${p.id}/remove`}><input type="hidden" name="tell" value="1" /><button class="btn btn-sm btn-danger">Take off</button></form>
+              </div>
+            )}
+          </div>
+        ))}
+        {!past && people.length ? <p class="small muted">Swapping or taking someone off emails the people involved.{people.some((p) => p.source === 'regular') ? ' Taking someone off their regular shift only affects this date.' : ''}</p> : null}
+      </section>
+      {past ? null : (
+        <section class="box stack">
+          <h2>Put someone on</h2>
+          {people.length >= max ? (
+            <p class="muted">This shift is full ({max} at most). To allow more, change Most allowed in <a href="/committee/settings/hours">Opening hours and shifts</a>.</p>
+          ) : vols.length === 0 ? <p class="muted">Every volunteer is already on this shift.</p> : (
+            <form method="post" action="/committee/roster/shift" class="stack">
+              <input type="hidden" name="date" value={date} /><input type="hidden" name="slot" value={slot} />
+              <label class="field">Volunteer<select name="person_id" required><option value="">Choose…</option>{vols.map(opt)}</select></label>
+              {tick}
+              <div><button class="btn btn-primary">Put on shift</button></div>
+            </form>
+          )}
+        </section>
+      )}
+    </CommitteeShell>
+  ));
+});
+
+committee.post('/roster/shift', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster');
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const f = await form(c);
+  const def = shiftsForDate(s, f.date).find((d) => d.id === f.slot);
+  if (!def) return c.redirect(withMsg('/committee/roster', 'That shift is not in the opening hours.'));
+  if (f.date < today(s.gallery.timezone)) return c.redirect(shiftUrl(f.date, f.slot, 'That shift has passed.'));
+  const person = await db.prepare('SELECT id, name, email FROM people WHERE id = ? AND active = 1').bind(Number(f.person_id)).first<{ id: number; name: string; email: string | null }>();
+  if (!person) return c.redirect(shiftUrl(f.date, f.slot, 'Please choose a volunteer.'));
+  const already = await db.prepare('SELECT 1 FROM shift_signups WHERE date = ? AND slot = ? AND person_id = ?').bind(f.date, f.slot, person.id).first();
+  if (already) return c.redirect(shiftUrl(f.date, f.slot, `${person.name} is already on this shift.`));
+  const id = await insertSignupIfRoom(db, f.date, f.slot, person.id, 'coordinator', shiftMax(def));
+  if (!id) return c.redirect(shiftUrl(f.date, f.slot, 'That shift is full now.'));
+  await audit(db, { personId: me(c).id, action: 'roster.assign', entity: 'shift_signup', entityId: id, after: { date: f.date, slot: f.slot, person: person.id } });
+  if (f.tell) await tellPerson(c, person, true, f.date, f.slot);
+  return c.redirect(shiftUrl(f.date, f.slot, `${person.name} is on.${f.tell && person.email ? ' They have been emailed.' : ''}`));
+});
+
+committee.post('/roster/signup/:id/remove', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster');
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const f = await form(c);
+  const row = await (await onShift(db, 's.id = ?', Number(c.req.param('id')))).first<OnShift>();
+  if (!row) return c.redirect(withMsg('/committee/roster', 'That person is no longer on that shift.'));
+  if (row.date < today(s.gallery.timezone)) return c.redirect(shiftUrl(row.date, row.slot, 'That shift has passed.'));
+  await removeSignup(db, row);
+  await audit(db, { personId: me(c).id, action: 'roster.unassign', entity: 'shift_signup', entityId: row.id, before: { date: row.date, slot: row.slot, person: row.person_id, source: row.source } });
+  if (f.tell) await tellPerson(c, row, false, row.date, row.slot);
+  return c.redirect(shiftUrl(row.date, row.slot, `${row.name} is off this shift.${f.tell && row.email ? ' They have been emailed.' : ''}`));
+});
+
+committee.post('/roster/signup/:id/replace', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster');
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const f = await form(c);
+  const row = await (await onShift(db, 's.id = ?', Number(c.req.param('id')))).first<OnShift>();
+  if (!row) return c.redirect(withMsg('/committee/roster', 'That person is no longer on that shift.'));
+  if (row.date < today(s.gallery.timezone)) return c.redirect(shiftUrl(row.date, row.slot, 'That shift has passed.'));
+  const person = await db.prepare('SELECT id, name, email FROM people WHERE id = ? AND active = 1').bind(Number(f.person_id)).first<{ id: number; name: string; email: string | null }>();
+  if (!person) return c.redirect(shiftUrl(row.date, row.slot, 'Please choose who to swap in.'));
+  const already = await db.prepare('SELECT 1 FROM shift_signups WHERE date = ? AND slot = ? AND person_id = ?').bind(row.date, row.slot, person.id).first();
+  if (already) return c.redirect(shiftUrl(row.date, row.slot, `${person.name} is already on this shift.`));
+  // Same place on the shift, new person. Any open swap request for it is no longer needed.
+  if (row.source === 'regular') await removeSignupRegularSkip(db, row);
+  await db.batch([
+    db.prepare('DELETE FROM swap_requests WHERE signup_id = ?').bind(row.id),
+    db.prepare(`UPDATE shift_signups SET person_id = ?, source = 'coordinator' WHERE id = ?`).bind(person.id, row.id),
+  ]);
+  await audit(db, { personId: me(c).id, action: 'roster.replace', entity: 'shift_signup', entityId: row.id, before: { person: row.person_id }, after: { person: person.id } });
+  if (f.tell) { await tellPerson(c, row, false, row.date, row.slot); await tellPerson(c, person, true, row.date, row.slot); }
+  return c.redirect(shiftUrl(row.date, row.slot, `${person.name} is on instead of ${row.name}.${f.tell ? ' Both have been emailed.' : ''}`));
+});
+
+/** When a regular volunteer is swapped out by the committee, don't add them back that day. */
+async function removeSignupRegularSkip(db: D1Database, row: OnShift) {
+  const reg = await db.prepare('SELECT id FROM regular_shifts WHERE person_id = ? AND slot = ? AND weekday = ? AND active = 1').bind(row.person_id, row.slot, weekday(row.date)).first<{ id: number }>();
+  if (reg) await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
+}
 
 committee.get('/roster/closures', async (c) => {
   const s = c.get('settings');

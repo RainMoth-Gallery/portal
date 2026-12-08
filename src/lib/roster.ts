@@ -146,3 +146,19 @@ function toMin(t: string) {
   const [h, m] = t.split(':').map(Number);
   return h * 60 + (m || 0);
 }
+
+/**
+ * Take someone off a shift. Their swap requests for it go too (the database won't delete a
+ * shift that swap requests still point at). A regular shift is remembered as skipped that day
+ * so it isn't added straight back.
+ */
+export async function removeSignup(db: D1Database, row: { id: number; date: string; slot: string; person_id: number; source: string }) {
+  if (row.source === 'regular') {
+    const reg = await db.prepare('SELECT id FROM regular_shifts WHERE person_id = ? AND slot = ? AND weekday = ? AND active = 1').bind(row.person_id, row.slot, weekday(row.date)).first<{ id: number }>();
+    if (reg) await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
+  }
+  await db.batch([
+    db.prepare('DELETE FROM swap_requests WHERE signup_id = ?').bind(row.id),
+    db.prepare('DELETE FROM shift_signups WHERE id = ?').bind(row.id),
+  ]);
+}

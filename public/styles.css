@@ -264,3 +264,4 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px;
 .switch-row:last-child { border-bottom: 0; }
 .switch-row input[type="checkbox"] { width: 26px; height: 26px; flex: none; accent-color: var(--red); }
 .switch-row small { display: block; color: var(--muted); }
+.roster-strip a.chip { color: inherit; text-decoration: none; } .roster-strip a.chip.open { color: #fff; } .roster-strip a.chip:hover, .roster-strip a.chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }

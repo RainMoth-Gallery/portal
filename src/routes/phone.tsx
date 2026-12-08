@@ -5,7 +5,7 @@ import { render, form, msg, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Tip, Pill, areasFor, AREA_HOME, type Area } from '../views/ui';
 import { getCookie, setCookie } from 'hono/cookie';
 import { requireSignIn, can, permissionsOf } from '../lib/auth';
-import { buildRoster, canSignUp, canDrop, insertSignupIfRoom, materialiseRegulars, shiftsForDate } from '../lib/roster';
+import { buildRoster, canSignUp, canDrop, insertSignupIfRoom, materialiseRegulars, removeSignup, shiftsForDate } from '../lib/roster';
 import { shiftMax } from '../lib/defaults';
 import { addDays, today, prettyDate, prettyTime, monthName, prettyStamp, weekday } from '../lib/time';
 import { audit } from '../lib/audit';
@@ -268,12 +268,7 @@ phone.post('/my-shifts/:id/drop', async (c) => {
   if (!row || row.person_id !== p.id) return c.redirect('/my-shifts');
   const check = canDrop(s, row.date);
   if (!check.ok) return c.redirect(withMsg('/my-shifts', check.reason));
-  if (row.source === 'regular') {
-    const reg = await c.env.DB.prepare('SELECT id FROM regular_shifts WHERE person_id = ? AND slot = ? AND weekday = ? AND active = 1').bind(p.id, row.slot, weekday(row.date)).first<{ id: number }>();
-    if (reg) await c.env.DB.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
-  }
-  await c.env.DB.prepare(`UPDATE swap_requests SET status = 'cancelled' WHERE signup_id = ?`).bind(row.id).run();
-  await c.env.DB.prepare('DELETE FROM shift_signups WHERE id = ?').bind(row.id).run();
+  await removeSignup(c.env.DB, row);
   await audit(c.env.DB, { personId: p.id, action: 'roster.drop', entity: 'shift_signup', entityId: row.id, before: row });
   return c.redirect(withMsg('/my-shifts', `Dropped ${prettyDate(row.date)}. Thanks for letting us know early.`));
 });
@@ -283,7 +278,14 @@ phone.post('/my-shifts/:id/swap', async (c) => {
   const s = c.get('settings');
   const row = await ownSignup(c, Number(c.req.param('id')));
   if (!row || row.person_id !== p.id) return c.redirect('/my-shifts');
-  await c.env.DB.prepare('INSERT INTO swap_requests (signup_id, requested_by) VALUES (?, ?)').bind(row.id, p.id).run();
+  if (row.date < today(s.gallery.timezone)) return c.redirect(withMsg('/my-shifts', 'That shift has already passed.'));
+  // Was this shift already offered in the last 24 hours (then cancelled)? If so, don't email everyone again.
+  const recent = await c.env.DB.prepare(`SELECT 1 FROM swap_requests WHERE signup_id = ? AND created_at > datetime('now', '-1 day') LIMIT 1`).bind(row.id).first();
+  // One open request per shift. Done in one statement so a double tap can't make two.
+  const ins = await c.env.DB.prepare(`INSERT INTO swap_requests (signup_id, requested_by) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM swap_requests WHERE signup_id = ? AND status = 'open')`)
+    .bind(row.id, p.id, row.id).run();
+  if (!ins.meta.changes) return c.redirect(withMsg('/my-shifts', 'You have already asked for a swap for this shift. It is still open.'));
+  if (recent) return c.redirect(withMsg('/my-shifts', 'Swap request is open again. Everyone was already emailed about this shift today, so no new email was sent.'));
   const def = shiftsForDate(s, row.date).find((d) => d.id === row.slot);
   const to = await recipientsFor(c.env.DB, ['volunteer']);
   await sendTemplate(c.env, s, to.filter((e) => e !== p.email), 'swap', { name: p.name, shift: `${prettyDate(row.date, true)}, ${def ? prettyTime(def.start) + ' – ' + prettyTime(def.end) : ''}`, link: `${c.env.BASE_URL}/my-shifts` }, { optional: 'swap' });
@@ -348,6 +350,7 @@ phone.post('/my-shifts/regular/:id/stop', async (c) => {
   await c.env.DB.prepare('UPDATE regular_shifts SET active = 0 WHERE id = ? AND person_id = ?').bind(id, p.id).run();
   // Remove future regular sign-ups that are outside the drop deadline window.
   const cutoff = addDays(today(s.gallery.timezone), s.roster.drop_days_before);
+  await c.env.DB.prepare(`DELETE FROM swap_requests WHERE signup_id IN (SELECT id FROM shift_signups WHERE person_id = ? AND source = 'regular' AND date >= ?)`).bind(p.id, cutoff).run();
   await c.env.DB.prepare(`DELETE FROM shift_signups WHERE person_id = ? AND source = 'regular' AND date >= ?`).bind(p.id, cutoff).run();
   return c.redirect(withMsg('/my-shifts', 'Regular shift stopped. Shifts in the next few days stay booked.'));
 });
@@ -359,6 +362,7 @@ phone.post('/my-shifts/away', async (c) => {
   if (!f.from || !f.to || f.to < f.from) return c.redirect(withMsg('/my-shifts', 'Please check the dates.'));
   await c.env.DB.prepare('INSERT INTO time_away (person_id, date_from, date_to, note) VALUES (?, ?, ?, ?)').bind(p.id, f.from, f.to, f.note || null).run();
   const cutoff = addDays(today(s.gallery.timezone), s.roster.drop_days_before);
+  await c.env.DB.prepare(`DELETE FROM swap_requests WHERE signup_id IN (SELECT id FROM shift_signups WHERE person_id = ? AND source = 'regular' AND date BETWEEN ? AND ? AND date >= ?)`).bind(p.id, f.from, f.to, cutoff).run();
   await c.env.DB.prepare(`DELETE FROM shift_signups WHERE person_id = ? AND source = 'regular' AND date BETWEEN ? AND ? AND date >= ?`).bind(p.id, f.from, f.to, cutoff).run();
   return c.redirect(withMsg('/my-shifts', 'Time away saved. Your regular shifts are paused for those dates.'));
 });
