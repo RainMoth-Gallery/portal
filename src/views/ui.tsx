@@ -195,7 +195,7 @@ export const Pill: FC<{ color: 'red' | 'olive' | 'mustard' | 'cream' | 'grey' | 
  * Onboarding tip. "Got it" hides it for this visit; "Don't show again" saves it to the volunteer.
  * The buttons carry their own destination, so a tip can sit inside another form (pass nested).
  */
-export const Tip: FC<{ id: string; title: string; text: string; hidden: boolean; back: string; nested?: boolean }> = ({ id, title, text, hidden, back, nested }) => {
+export const Tip: FC<{ id: string; title: string; text: string; hidden: boolean; back: string; nested?: boolean; extra?: Child; primary?: Child }> = ({ id, title, text, hidden, back, nested, extra, primary }) => {
   if (hidden) return null;
   const action = `/tips/${id}?back=${encodeURIComponent(back)}`;
   const body = (
@@ -203,6 +203,8 @@ export const Tip: FC<{ id: string; title: string; text: string; hidden: boolean;
       <span class="tag">Tip</span>
       <b>{title}</b>
       <p>{text}</p>
+      {extra}
+      {primary ? <div class="row">{primary}</div> : null}
       <div class="row">
         <button class="later" name="mode" value="later" formaction={action} formmethod="post" formnovalidate>Got it</button>
         <button class="never" name="mode" value="never" formaction={action} formmethod="post" formnovalidate>Don't show again</button>
