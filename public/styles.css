@@ -105,6 +105,7 @@ table.data td { padding: 10px 10px 10px 0; border-bottom: 1px solid var(--line);
 .tile-outline-red { border-color: var(--red); }
 .shift { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 64px; padding: 8px 16px; border-radius: var(--radius); border: 1.5px solid var(--line-strong); text-decoration: none; color: var(--ink); }
 .shift.open { background: var(--mustard); border-color: var(--mustard); }
+.shift.extra { border-style: dashed; border-color: var(--olive); }
 .shift b { display: block; font-size: 18px; font-weight: 600; } .shift small { display: block; font-size: 16px; }
 
 /* ---------- Tablet layout ---------- */

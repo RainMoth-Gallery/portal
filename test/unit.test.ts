@@ -224,3 +224,17 @@ describe('security fixes', () => {
     expect(_csv([{ name: '=1+1', n: -5 }]).split('\n')[1]).toBe("'=1+1,-5");
   });
 });
+
+import { shiftMax } from '../src/lib/defaults';
+describe('optional extra places', () => {
+  const base = { id: 'am', label: '10–1', start: '10:00', end: '13:00' };
+  it('defaults to the number needed', () => {
+    expect(shiftMax({ ...base, volunteers: 1 })).toBe(1);
+  });
+  it('allows extra places', () => {
+    expect(shiftMax({ ...base, volunteers: 1, max: 2 })).toBe(2);
+  });
+  it('is never fewer than the number needed', () => {
+    expect(shiftMax({ ...base, volunteers: 3, max: 1 })).toBe(3);
+  });
+});

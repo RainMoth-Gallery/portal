@@ -1,4 +1,4 @@
-import type { Settings, ShiftDef } from './defaults';
+import { shiftMax, type Settings, type ShiftDef } from './defaults';
 import { addDays, daysBetween, today, weekday } from './time';
 import { volunteerBlocked } from './membership';
 
@@ -10,8 +10,10 @@ export type Slot = {
   start: string;
   end: string;
   needed: number;
+  max: number;           // most people allowed
   people: SlotPerson[];
-  open: number;          // places still needed
+  open: number;          // places still needed before the shift is covered
+  room: number;          // places left before the shift is full (includes optional ones)
   past: boolean;
 };
 export type Day = { date: string; closed: boolean; closureReason: string | null; slots: Slot[] };
@@ -46,15 +48,31 @@ export async function materialiseRegulars(db: D1Database, settings: Settings) {
       if (weekday(d) !== r.weekday) continue;
       const weeks = Math.floor(daysBetween(r.anchor_date, d) / 7);
       if (weeks < 0 || weeks % Math.max(1, r.every_weeks) !== 0) continue;
-      if (!shiftsForDate(settings, d).some((s) => s.id === r.slot)) continue;
+      const def = shiftsForDate(settings, d).find((s) => s.id === r.slot);
+      if (!def) continue;
       if (await closureFor(db, d)) continue;
       const skip = await db.prepare('SELECT 1 FROM regular_skips WHERE regular_id = ? AND date = ?').bind(r.id, d).first();
       if (skip) continue;
       const away = await db.prepare('SELECT 1 FROM time_away WHERE person_id = ? AND ? BETWEEN date_from AND date_to').bind(r.person_id, d).first();
       if (away) continue;
-      await db.prepare(`INSERT OR IGNORE INTO shift_signups (date, slot, person_id, source) VALUES (?, ?, ?, 'regular')`).bind(d, r.slot, r.person_id).run();
+      // Only adds them if the shift isn't already full (regulars respect "Most allowed").
+      await insertSignupIfRoom(db, d, r.slot, r.person_id, 'regular', shiftMax(def));
     }
   }
+}
+
+/**
+ * Add someone to a shift only while it has room, in one statement so two people
+ * tapping the last place at once can't both get it. Returns the new id, or null if full
+ * (or they were already on it).
+ */
+export async function insertSignupIfRoom(db: D1Database, date: string, slot: string, personId: number, source: string, max: number): Promise<number | null> {
+  const r = await db
+    .prepare(`INSERT OR IGNORE INTO shift_signups (date, slot, person_id, source)
+              SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM shift_signups WHERE date = ? AND slot = ?) < ?`)
+    .bind(date, slot, personId, source, date, slot, max)
+    .run();
+  return r.meta.changes ? Number(r.meta.last_row_id) : null;
 }
 
 /** Build the roster for a range of dates. */
@@ -79,8 +97,8 @@ export async function buildRoster(db: D1Database, settings: Settings, from: stri
         .filter((s) => s.date === d && s.slot === def.id)
         .map((s) => ({ id: s.pid, name: s.name, signupId: s.id, source: s.source }));
       return {
-        date: d, slot: def.id, label: def.label, start: def.start, end: def.end, needed: def.volunteers,
-        people, open: Math.max(0, def.volunteers - people.length), past: d < now,
+        date: d, slot: def.id, label: def.label, start: def.start, end: def.end, needed: def.volunteers, max: shiftMax(def),
+        people, open: Math.max(0, def.volunteers - people.length), room: Math.max(0, shiftMax(def) - people.length), past: d < now,
       };
     });
     days.push({ date: d, closed: !!closure || !settings.hours[weekday(d)]?.open, closureReason: closure?.reason ?? null, slots });
@@ -103,7 +121,7 @@ export async function canSignUp(db: D1Database, settings: Settings, personId: nu
   const rows = await db.prepare('SELECT s.person_id, p.inducted FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.date = ? AND s.slot = ?').bind(date, slotId).all<{ person_id: number; inducted: number }>();
   const list = rows.results ?? [];
   if (list.some((r) => r.person_id === personId)) return { ok: false, reason: 'You’re already on that shift.' };
-  if (list.length >= def.volunteers) return { ok: false, reason: 'Someone has just taken that shift.' };
+  if (list.length >= shiftMax(def)) return { ok: false, reason: 'That shift is full now.' };
   if (settings.roster.require_induction_for_solo && !inducted && !list.some((r) => r.inducted)) {
     return { ok: false, reason: 'Until the committee signs you off, please pick a shift where an experienced volunteer is already rostered.' };
   }

@@ -5,7 +5,8 @@ import { render, form, msg, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Tip, Pill, areasFor, AREA_HOME, type Area } from '../views/ui';
 import { getCookie, setCookie } from 'hono/cookie';
 import { requireSignIn, can, permissionsOf } from '../lib/auth';
-import { buildRoster, canSignUp, canDrop, materialiseRegulars, shiftsForDate } from '../lib/roster';
+import { buildRoster, canSignUp, canDrop, insertSignupIfRoom, materialiseRegulars, shiftsForDate } from '../lib/roster';
+import { shiftMax } from '../lib/defaults';
 import { addDays, today, prettyDate, prettyTime, monthName, prettyStamp, weekday } from '../lib/time';
 import { audit } from '../lib/audit';
 import { sendTemplate, recipientsFor, OPTIONAL_EMAILS, parsePrefs } from '../lib/email';
@@ -115,17 +116,26 @@ phone.get('/roster', async (c) => {
         <a class="btn btn-sm" href={`/roster?from=${addDays(from, 35)}${all ? '&all=1' : ''}`} aria-label="Later">›</a>
       </div>
       {slots.length === 0 ? <p class="muted">{all ? 'No shifts in this period.' : 'Every shift in this period is covered. Thank you!'}</p> : null}
-      {slots.map((x) =>
-        x.open > 0 && !x.people.some((p) => p.id === me.id) ? (
+      {slots.map((x) => {
+        const mine = x.people.some((p) => p.id === me.id);
+        if (x.open > 0 && !mine) return (
           <a class="shift open" href={`/roster/take?date=${x.date}&slot=${x.slot}`}>
             <span><b>{prettyDate(x.date)}</b><small>{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.length ? x.people.map((p) => p.name).join(', ') + ' + ' : ''}{x.open} needed</small></span>
             <b>Take it ›</b>
           </a>
-        ) : (
+        );
+        // Covered, but there's an optional extra place (e.g. a couple doing a shift together).
+        if (x.room > 0 && !mine) return (
+          <a class="shift extra" href={`/roster/take?date=${x.date}&slot=${x.slot}`}>
+            <span><b>{prettyDate(x.date)}</b><small>{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.map((p) => p.name).join(', ')} · room for {x.room} more</small></span>
+            <b>Join ›</b>
+          </a>
+        );
+        return (
           <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || 'Nobody yet'}</span></div>
-        ),
-      )}
-      <p class="small muted center">Yellow shifts still need a volunteer.</p>
+        );
+      })}
+      <p class="small muted center">Yellow shifts still need a volunteer.{all ? ' Outlined shifts are covered but have room for one more if you’d like to join.' : ' Covered shifts with room for one more are under All shifts.'}</p>
     </PhoneShell>
   ));
 });
@@ -157,9 +167,10 @@ phone.post('/roster/take', async (c) => {
   const s = c.get('settings');
   const check = await canSignUp(c.env.DB, s, p.id, !!p.inducted, f.date, f.slot);
   if (!check.ok) return c.redirect(withMsg('/roster', check.reason));
-  const r = await c.env.DB.prepare(`INSERT INTO shift_signups (date, slot, person_id, source) VALUES (?, ?, ?, 'self')`).bind(f.date, f.slot, p.id).run();
-  await audit(c.env.DB, { personId: p.id, action: 'roster.signup', entity: 'shift_signup', entityId: r.meta.last_row_id, after: f });
   const def = shiftsForDate(s, f.date).find((d) => d.id === f.slot)!;
+  const id = await insertSignupIfRoom(c.env.DB, f.date, f.slot, p.id, 'self', shiftMax(def));
+  if (!id) return c.redirect(withMsg('/roster', 'That shift is full now.'));
+  await audit(c.env.DB, { personId: p.id, action: 'roster.signup', entity: 'shift_signup', entityId: id, after: f });
   return render(c, 'Thank you', (
     <PhoneShell label="Done" back="/">
       <div class="stack-lg center" style="padding-top:40px">
@@ -327,7 +338,7 @@ phone.post('/my-shifts/regular', async (c) => {
   while (weekday(d) !== Number(f.weekday)) d = addDays(d, 1);
   await c.env.DB.prepare('INSERT INTO regular_shifts (person_id, weekday, slot, every_weeks, anchor_date) VALUES (?, ?, ?, ?, ?)').bind(p.id, Number(f.weekday), f.slot, Number(f.every) || 1, d).run();
   await materialiseRegulars(c.env.DB, c.get('settings'));
-  return c.redirect(withMsg('/my-shifts', 'Regular shift saved. Matching shifts have been added to your list.'));
+  return c.redirect(withMsg('/my-shifts', 'Regular shift saved. Matching shifts have been added to your list. If any of those days were already full, they were left off.'));
 });
 
 phone.post('/my-shifts/regular/:id/stop', async (c) => {

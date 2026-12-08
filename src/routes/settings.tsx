@@ -6,7 +6,7 @@ import { render, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill, type CommitteeSection } from '../views/ui';
 import { requireSignIn, requirePerm, can, canEditRoles } from '../lib/auth';
 import { saveSetting } from '../lib/settings';
-import { DEFAULTS, type Settings, type ShiftDef } from '../lib/defaults';
+import { DEFAULTS, shiftMax, type Settings, type ShiftDef } from '../lib/defaults';
 import { toCents, money } from '../lib/money';
 import { formatCode, nextNumber } from '../lib/numbers';
 import { prettyDate, prettyStamp, today } from '../lib/time';
@@ -142,19 +142,20 @@ settingsRoutes.get('/:section', async (c) => {
       ));
     case 'hours':
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Opening hours and shifts" intro="The roster, the tablet and rainmoth.org's opening hours all come from here. Leave a shift row blank to remove it.">
+        <Shell c={c} section={section} title="Opening hours and shifts" intro="The roster, the tablet and rainmoth.org's opening hours all come from here. Leave a shift row blank to remove it. Volunteers needed is how many people make the shift covered. Most allowed lets extra people join, for example a couple who like to do a shift together. Extra places never show as gaps or trigger empty-shift emails.">
           {s.hours.map((d, di) => {
             const rows: (ShiftDef | null)[] = [...d.shifts, null, null].slice(0, Math.max(d.shifts.length + 1, 2));
             return (
               <div class="card stack">
                 <label class="check"><input type="checkbox" name={`d${di}_open`} value="1" checked={d.open} /><b>{DAY_NAMES[di]}</b> open</label>
-                <div class="scroll-x"><table class="data"><thead><tr><th>Shift name</th><th>Starts</th><th>Ends</th><th>Volunteers needed</th></tr></thead><tbody>
+                <div class="scroll-x"><table class="data"><thead><tr><th>Shift name</th><th>Starts</th><th>Ends</th><th>Volunteers needed</th><th>Most allowed</th></tr></thead><tbody>
                   {rows.map((sh, si) => (
                     <tr>
                       <td><input type="hidden" name={`d${di}_s${si}_id`} value={sh?.id ?? ''} /><input name={`d${di}_s${si}_label`} value={sh?.label ?? ''} placeholder="e.g. 10–1" aria-label="Shift name" /></td>
                       <td><input type="time" name={`d${di}_s${si}_start`} value={sh?.start ?? ''} aria-label="Starts" /></td>
                       <td><input type="time" name={`d${di}_s${si}_end`} value={sh?.end ?? ''} aria-label="Ends" /></td>
                       <td><input type="number" min={1} max={6} name={`d${di}_s${si}_vols`} value={String(sh?.volunteers ?? 1)} aria-label="Volunteers needed" style="max-width:90px" /></td>
+                      <td><input type="number" min={1} max={6} name={`d${di}_s${si}_max`} value={String(sh ? shiftMax(sh) : 1)} aria-label="Most allowed" style="max-width:90px" /></td>
                     </tr>
                   ))}
                 </tbody></table></div>
@@ -544,7 +545,9 @@ settingsRoutes.post('/:section', async (c) => {
           const used = new Set(shifts.map((x) => x.id));
           let id = str(b, `d${di}_s${si}_id`) || (start < '12:00' ? 'am' : 'pm');
           while (used.has(id)) id = `${id}${si}`;
-          shifts.push({ id, label, start, end, volunteers: Math.max(1, Math.min(6, num(b, `d${di}_s${si}_vols`, 1))) });
+          const volunteers = Math.max(1, Math.min(6, num(b, `d${di}_s${si}_vols`, 1)));
+          const max = Math.max(volunteers, Math.min(6, num(b, `d${di}_s${si}_max`, volunteers)));
+          shifts.push({ id, label, start, end, volunteers, max });
         }
         shifts.sort((a, z) => a.start.localeCompare(z.start));
         return { open: !!str(b, `d${di}_open`) && shifts.length > 0, shifts };

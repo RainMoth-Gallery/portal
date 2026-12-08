@@ -1,7 +1,14 @@
 // Default settings. These only seed a new portal — every value is edited by the committee
 // on the Settings page and stored in the `settings` table. Nothing here is fixed behaviour.
 
-export type ShiftDef = { id: string; label: string; start: string; end: string; volunteers: number };
+// volunteers = places that must be filled for the shift to count as covered.
+// max = most people allowed on the shift (extra places are optional). Missing max = same as volunteers.
+export type ShiftDef = { id: string; label: string; start: string; end: string; volunteers: number; max?: number };
+
+/** Most people allowed on a shift: never fewer than the number needed. */
+export function shiftMax(def: ShiftDef): number {
+  return Math.max(def.volunteers, def.max ?? def.volunteers);
+}
 export type DayHours = { open: boolean; shifts: ShiftDef[] };
 
 const twoShifts = (vols = 1): ShiftDef[] => [
