@@ -4,6 +4,7 @@ import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Tip, Pill, areasFor, AREA_HOME, type Area } from '../views/ui';
 import { getCookie, setCookie } from 'hono/cookie';
+import { raw } from 'hono/html';
 import { requireSignIn, can, permissionsOf } from '../lib/auth';
 import { buildRoster, canSignUp, canDrop, insertSignupIfRoom, materialiseRegulars, removeSignup, shiftsForDate, whatsOnBetween } from '../lib/roster';
 import { shiftMax } from '../lib/defaults';
@@ -33,8 +34,42 @@ export async function homeScreenTip(c: import('hono').Context<AppEnv>, back: str
     await c.env.DB.prepare('UPDATE people SET tips_hidden = ? WHERE id = ?').bind(JSON.stringify([...p.tips_hidden, 'home-screen']), p.id).run();
     return null;
   }
-  return <Tip id="home-screen" title="Put Rain Moth on your home screen" text="Then it opens like an app, already signed in. iPhone: in Safari tap the Share button, then Add to Home Screen. Android: in Chrome tap the ⋮ menu, then Add to home screen." hidden={tipHidden(c, 'home-screen')} back={back} />;
+  if (tipHidden(c, 'home-screen')) return null;
+  return (
+    <div data-hs-tip>
+      <Tip
+        id="home-screen"
+        title="Put Rain Moth on your home screen"
+        text="Then it opens like an app, already signed in."
+        hidden={false}
+        back={back}
+        extra={<>
+          <p data-hs="ios">iPhone: tap the Share button (square with an arrow), then Add to Home Screen.</p>
+          <p data-hs="other">Android: in Chrome tap the ⋮ menu, then Add to home screen.</p>
+        </>}
+        primary={<button type="button" class="install" data-hs-install hidden>Add to home screen</button>}
+      />
+      {raw(HOME_SCREEN_SCRIPT)}
+    </div>
+  );
 }
+
+/**
+ * Android Chrome (and Edge, Samsung Internet) offer their own install prompt: show a button that opens it.
+ * iPhone has no such prompt, so only the iPhone steps are shown there. Hidden when already opened as the app.
+ */
+const HOME_SCREEN_SCRIPT = `<script>(function(){
+var t=document.currentScript.parentNode;
+if(matchMedia('(display-mode: standalone)').matches||navigator.standalone){t.hidden=true;return}
+var ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+var b=t.querySelector('[data-hs-install]'),ev=null;
+function show(k){t.querySelectorAll('[data-hs]').forEach(function(e){e.hidden=e.getAttribute('data-hs')!==k})}
+show(ios?'ios':'other');
+function never(){var n=t.querySelector('button.never');if(n)n.click()}
+window.addEventListener('beforeinstallprompt',function(e){e.preventDefault();ev=e;b.hidden=false;show('none')});
+window.addEventListener('appinstalled',never);
+b.addEventListener('click',function(){if(!ev)return;var e=ev;ev=null;e.prompt();e.userChoice.then(function(r){if(r.outcome==='accepted')never();else{b.hidden=true;show('other')}})});
+})();</script>`;
 
 phone.get('/', async (c) => {
   const p = c.get('person')!;
