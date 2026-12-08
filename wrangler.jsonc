@@ -32,7 +32,7 @@
     "DEMO_MODE": "false",
     // Cloudflare Turnstile site key for the spam check on /join (public, not a secret). Empty = off.
     // Needs the TURNSTILE_SECRET secret too.
-    "TURNSTILE_SITE_KEY": ""
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGlFTwPQvGeWvBsI"
   },
   "triggers": {
     // Every 5 minutes: not-opened / lone-volunteer alerts, scheduled emails, Sheets mirror.
