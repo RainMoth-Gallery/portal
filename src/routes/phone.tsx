@@ -18,6 +18,7 @@ import { money } from '../lib/money';
 import { sendTemplate as sendTpl } from '../lib/email';
 import { mustReadCount, MessageList, postMessage, editMessage, deleteMessage, markDone, guidesFor, ackGuide, guideBody } from './shared';
 import { ContactsList } from './contacts';
+import { helpTopic, searchHelp } from './help';
 
 export const phone = new Hono<AppEnv>();
 phone.use('*', requireSignIn);
@@ -504,9 +505,12 @@ phone.get('/guides', async (c) => {
   const q = (c.req.query('q') ?? '').toLowerCase();
   const cat = c.req.query('cat');
   const shown = list.filter((g) => (!q || g.title.toLowerCase().includes(q)) && (!cat || g.category === cat));
+  const help = cat ? [] : searchHelp(q);
   return render(c, 'How do I…?', (
     <PhoneShell label="How do I…?" back="/">
-      <form method="get" class="row"><label class="visually-hidden" for="q">Search the guides</label><input id="q" name="q" placeholder="Search the guides" value={c.req.query('q') ?? ''} class="grow" /><button class="btn btn-sm">Search</button></form>
+      <form method="get" class="row"><label class="visually-hidden" for="q">Search the guides</label><input id="q" name="q" placeholder="Search, for example swap" value={c.req.query('q') ?? ''} class="grow" /><button class="btn btn-sm">Search</button></form>
+      {q && !help.length && !shown.length ? <p class="muted">Nothing found for "{c.req.query('q')}". Try one word, like swap or email.</p> : null}
+      {left ? <>
       <div class="row" style="justify-content:space-between"><h1>Must read</h1><b style={`color:${left ? 'var(--red)' : 'var(--olive)'}`}>{left ? `${left} to read` : 'All read'}</b></div>
       {must.map((g) => (
         <a class="shift" href={`/guides/${g.id}`} style={g.state !== 'read' ? 'border:1.5px solid var(--red)' : ''}>
@@ -514,10 +518,37 @@ phone.get('/guides', async (c) => {
           <Pill color={g.state === 'read' ? 'cream' : 'red'}>{g.state === 'read' ? 'Read' : g.state === 'updated' ? 'Updated' : 'New'}</Pill>
         </a>
       ))}
+      </> : null}
+      {help.length ? <>
+        <h1>Using the portal</h1>
+        {help.map((h) => <a class="shift" href={`/help/${h.id}`}><span><b>{h.q}</b></span><span>›</span></a>)}
+      </> : null}
+      {!left ? <>
+      <div class="row" style="justify-content:space-between"><h1>Must read</h1><b style={`color:${left ? 'var(--red)' : 'var(--olive)'}`}>{left ? `${left} to read` : 'All read'}</b></div>
+      {must.map((g) => (
+        <a class="shift" href={`/guides/${g.id}`} style={g.state !== 'read' ? 'border:1.5px solid var(--red)' : ''}>
+          <span><b>{g.title}</b><small class="muted">{g.state === 'read' ? 'You read this' : g.state === 'updated' ? 'Changed since you read it' : 'Not read yet'}</small></span>
+          <Pill color={g.state === 'read' ? 'cream' : 'red'}>{g.state === 'read' ? 'Read' : g.state === 'updated' ? 'Updated' : 'New'}</Pill>
+        </a>
+      ))}
+      </> : null}
       <h2>All guides</h2>
       <div class="grid2">{s.guides.categories.map((k) => <a class={`btn btn-sm ${cat === k ? 'btn-dark' : ''}`} href={`/guides?cat=${encodeURIComponent(k)}`}>{k}</a>)}</div>
       {shown.filter((g) => !g.must_read || q || cat).map((g) => <a class="shift" href={`/guides/${g.id}`}><span><b>{g.title}</b><small class="muted">{g.category}</small></span><span>›</span></a>)}
       <form method="post" action="/guides/tips-reset"><button class="btn-link">Show onboarding tips again</button></form>
+    </PhoneShell>
+  ));
+});
+
+phone.get('/help/:id', async (c) => {
+  const h = helpTopic(c.req.param('id'));
+  if (!h) return c.redirect('/guides');
+  return render(c, h.q, (
+    <PhoneShell label="Using the portal" back="/guides">
+      <h1>{h.q}</h1>
+      <article class="guide help" style="font-size:17px;line-height:1.6">{h.body(c.get('settings'))}</article>
+      {h.link ? <a class="btn btn-primary btn-big btn-block" href={h.link.href}>{h.link.label}</a> : null}
+      <p class="small muted">Still stuck? Ask in Messages, or phone the roster coordinator{c.get('settings').gallery.coordinator_phone ? ` on ${c.get('settings').gallery.coordinator_phone}` : ''}.</p>
     </PhoneShell>
   ));
 });

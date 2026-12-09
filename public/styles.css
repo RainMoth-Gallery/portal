@@ -269,3 +269,4 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px;
 .help-box details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .help-box ol { padding-left: 1.3em; margin: 8px 0 12px; }
 .whats-on { display: block; background: var(--cream, #f6efe0); border-left: 3px solid var(--mustard, #c9a227); padding: 4px 8px; margin: 4px 0; font-size: 14px; border-radius: 4px; }
+.help h3 { margin: 18px 0 4px; font-size: 18px; } .help ol, .help ul { margin: 4px 0 10px; }
