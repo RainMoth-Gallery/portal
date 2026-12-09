@@ -266,6 +266,8 @@ committee.get('/roster/shift', async (c) => {
       <h1>{shiftText(s, date, slot)}</h1>
       <Flash msg={msg(c)} />
       {past ? <p class="muted">This shift has passed, so it can't be changed here.</p> : null}
+      {def.oneOff ? <p><Pill color="mustard">One-off: {def.label}</Pill></p> : null}
+      {def.note ? <p class="notice">{def.note}</p> : null}
       {closed ? <p><Pill color="mustard">Gallery closed: {closed}</Pill></p> : null}
       <section class="box stack">
         <h2>On this shift</h2>
@@ -370,6 +372,114 @@ async function removeSignupRegularSkip(db: D1Database, row: OnShift) {
   const reg = await db.prepare('SELECT id FROM regular_shifts WHERE person_id = ? AND slot = ? AND weekday = ? AND active = 1').bind(row.person_id, row.slot, weekday(row.date)).first<{ id: number }>();
   if (reg) await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
 }
+
+// ---------- One-off shifts (late night shopping, bus groups) ----------
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+committee.get('/roster/one-off', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const now = today(s.gallery.timezone);
+  const rows = s.extras.filter((x) => x.date >= now);
+  const counts = new Map(((await db.prepare(`SELECT slot, date, COUNT(*) n FROM shift_signups WHERE slot LIKE 'x%' AND date >= ? GROUP BY slot, date`).bind(now).all<{ slot: string; date: string; n: number }>()).results ?? []).map((r) => [`${r.date}|${r.slot}`, r.n]));
+  return render(c, 'One-off shifts', (
+    <CommitteeShell active="Roster" tab="One-off shifts">
+      <h1>One-off shifts</h1>
+      <Flash msg={msg(c)} />
+      <p class="muted">An extra shift on one date, like late night shopping or a bus group. It shows on the roster, volunteers can take it on their phone, and the committee can put people on.</p>
+      <section class="box">
+        <h2>Coming up</h2>
+        {rows.length === 0 ? <p class="muted">No one-off shifts booked.</p> : rows.map((x) => {
+          const n = counts.get(`${x.date}|x${x.id}`) ?? 0;
+          return (
+            <div class="row card">
+              <span class="grow">
+                <b>{x.label}</b><br />
+                <small>{prettyDate(x.date, true)}, {prettyTime(x.start)} – {prettyTime(x.end)} · {n} of {x.volunteers} needed{x.max && x.max > x.volunteers ? ` (up to ${x.max})` : ''}{x.public ? ' · on the website' : ''}</small>
+                {x.note ? <><br /><small class="muted">{x.note}</small></> : null}
+              </span>
+              {edit(c) ? <a class="btn btn-sm" href={shiftUrl(x.date, `x${x.id}`)}>People</a> : null}
+              {edit(c) ? (
+                <form method="post" action={`/committee/roster/one-off/${x.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form>
+              ) : null}
+            </div>
+          );
+        })}
+        {edit(c) && rows.length ? <p class="small muted">Removing a one-off shift emails anyone who was on it.</p> : null}
+      </section>
+      {edit(c) ? (
+        <section class="box">
+          <h2>Add a one-off shift</h2>
+          <form method="post" action="/committee/roster/one-off" class="stack">
+            <label class="field">Name<input name="label" required maxlength={60} placeholder="e.g. Late night shopping, Bus group from Renmark" /></label>
+            <div class="grid3" style="align-items:end">
+              <label class="field">Date<input type="date" name="date" required min={now} value={now} /></label>
+              <label class="field">Start<input type="time" name="start" required step={900} /></label>
+              <label class="field">Finish<input type="time" name="end" required step={900} /></label>
+            </div>
+            <div class="grid3" style="align-items:end">
+              <label class="field">Volunteers needed<input type="number" name="volunteers" min={1} max={6} value={2} required /></label>
+              <label class="field">Most allowed<input type="number" name="max" min={1} max={6} value={3} /></label>
+            </div>
+            <label class="field">Note for volunteers (optional)<textarea name="note" rows={2} maxlength={300} placeholder="e.g. Bus of 40 arriving 10:30. Tea and biscuits in the back room."></textarea></label>
+            <label class="check"><input type="checkbox" name="public" value="1" />Show on the website as an extra opening (leave off for private groups)</label>
+            <label class="check"><input type="checkbox" name="notify" value="1" checked />Email volunteers that this shift needs people</label>
+            <div><button class="btn btn-primary">Add one-off shift</button></div>
+          </form>
+        </section>
+      ) : null}
+    </CommitteeShell>
+  ));
+});
+
+committee.post('/roster/one-off', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster/one-off');
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const f = await form(c);
+  const back = (m: string) => c.redirect(withMsg('/committee/roster/one-off', m));
+  const label = (f.label ?? '').trim().slice(0, 60);
+  const note = (f.note ?? '').trim().slice(0, 300);
+  const volunteers = Math.min(6, Math.max(1, Number(f.volunteers) || 1));
+  const max = Math.min(6, Math.max(volunteers, Number(f.max) || volunteers));
+  if (!label) return back('Please give the shift a name.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date ?? '') || f.date < today(s.gallery.timezone)) return back('Please choose today or a later date.');
+  if (!TIME.test(f.start ?? '') || !TIME.test(f.end ?? '') || f.end <= f.start) return back('Please check the times. The finish must be after the start.');
+  const r = await db.prepare(`INSERT INTO extra_shifts (date, start, "end", label, volunteers, max, note, public, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(f.date, f.start, f.end, label, volunteers, max, note || null, f.public ? 1 : 0, me(c).id).run();
+  const id = Number(r.meta.last_row_id);
+  await audit(db, { personId: me(c).id, action: 'roster.one_off_add', entity: 'extra_shift', entityId: id, after: { date: f.date, start: f.start, end: f.end, label, volunteers, max, public: !!f.public } });
+  const closed = await closureFor(db, f.date);
+  let sent = false;
+  if (f.notify && !closed) {
+    const to = await recipientsFor(db, ['volunteer']);
+    const when = `${prettyDate(f.date, true)}, ${prettyTime(f.start)} – ${prettyTime(f.end)}`;
+    await sendEmail(c.env, s, to, `Extra shift: ${label}, ${prettyDate(f.date, true)}`,
+      `Hi,\n\nThe gallery needs ${volunteers === 1 ? 'a volunteer' : `${volunteers} volunteers`} for an extra shift:\n\n${label}\n${when}${note ? `\n\n${note}` : ''}\n\nTo take it, open the portal and go to Shifts: ${c.env.BASE_URL}/roster\n\nThank you.`,
+      { optional: 'one_off' });
+    sent = true;
+  }
+  return back(`${label} added for ${prettyDate(f.date, true)}.${sent ? ' Volunteers have been emailed.' : ''}${closed ? ` Note: the gallery is closed that day (${closed}), so the shift won't show until the closure is removed.` : ''}`);
+});
+
+committee.post('/roster/one-off/:id/delete', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster/one-off');
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const x = s.extras.find((e) => e.id === Number(c.req.param('id')));
+  if (!x) return c.redirect(withMsg('/committee/roster/one-off', 'That one-off shift has already gone.'));
+  const people = (await (await onShift(db, 's.slot = ? AND s.date = ?', `x${x.id}`, x.date)).all<OnShift>()).results ?? [];
+  const when = `${prettyDate(x.date, true)}, ${prettyTime(x.start)} – ${prettyTime(x.end)}`;
+  for (const p of people) {
+    await removeSignup(db, p);
+    if (p.email && x.date >= today(s.gallery.timezone)) {
+      await sendEmail(c.env, s, p.email, `Cancelled: ${x.label}, ${prettyDate(x.date, true)}`, `Hi ${p.name.split(' ')[0]},\n\nThe extra shift "${x.label}" on ${when} has been cancelled. You don't need to come in for it.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts`);
+    }
+  }
+  await db.prepare('DELETE FROM extra_shifts WHERE id = ?').bind(x.id).run();
+  await audit(db, { personId: me(c).id, action: 'roster.one_off_remove', entity: 'extra_shift', entityId: x.id, before: { ...x, people: people.map((p) => p.person_id) } });
+  return c.redirect(withMsg('/committee/roster/one-off', `${x.label} removed.${people.length ? ` ${people.length === 1 ? 'The person' : `The ${people.length} people`} on it ${people.length === 1 ? 'has' : 'have'} been emailed.` : ''}`));
+});
 
 committee.get('/roster/closures', async (c) => {
   const s = c.get('settings');

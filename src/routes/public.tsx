@@ -30,6 +30,11 @@ publicApi.get('/hours', async (c) => {
   const closures = s.public_feed.show_closures
     ? ((await c.env.DB.prepare('SELECT date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ? AND date_from <= ? ORDER BY date_from').bind(now, addDays(now, 90)).all<any>()).results ?? []).map((x: any) => ({ from: x.date_from, to: x.date_to, reason: x.reason, banner: !!x.show_banner }))
     : [];
+  // One-off shifts the committee ticked "show on the website" (late night shopping and the like).
+  const extraOpenings = s.public_feed.show_hours
+    ? s.extras.filter((x) => x.public && x.date >= now && x.date <= addDays(now, 90) && !closures.some((cl) => x.date >= cl.from && x.date <= cl.to))
+        .map((x) => ({ date: x.date, name: x.label, from: x.start, to: x.end }))
+    : [];
   const closedToday = closures.find((x) => x.from <= now && x.to >= now);
   const todayHours = hours[weekday(now)];
   c.header('Cache-Control', 'public, max-age=300');
@@ -39,6 +44,7 @@ publicApi.get('/hours', async (c) => {
     today: { date: now, open: !!todayHours?.open && !closedToday, from: todayHours?.from ?? null, to: todayHours?.to ?? null, closed_reason: closedToday?.reason ?? null },
     hours,
     closures,
+    extra_openings: extraOpenings,
     updated: new Date().toISOString(),
   });
 });

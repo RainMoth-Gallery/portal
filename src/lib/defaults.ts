@@ -3,7 +3,9 @@
 
 // volunteers = places that must be filled for the shift to count as covered.
 // max = most people allowed on the shift (extra places are optional). Missing max = same as volunteers.
-export type ShiftDef = { id: string; label: string; start: string; end: string; volunteers: number; max?: number };
+export type ShiftDef = { id: string; label: string; start: string; end: string; volunteers: number; max?: number; note?: string; oneOff?: boolean };
+/** A one-off shift on one date (late night shopping, a bus group). Stored in the extra_shifts table, loaded with the settings. */
+export type ExtraShift = { id: number; date: string; start: string; end: string; label: string; volunteers: number; max: number | null; note: string | null; public: number };
 
 /** Most people allowed on a shift: never fewer than the number needed. */
 export function shiftMax(def: ShiftDef): number {
@@ -17,6 +19,8 @@ const twoShifts = (vols = 1): ShiftDef[] => [
 ];
 
 export const DEFAULTS = {
+  /** Filled from the extra_shifts table on every load; never saved as a setting. */
+  extras: [] as ExtraShift[],
   gallery: {
     name: 'Rain Moth Gallery',
     organisation: 'Waikerie Community Arts Centre Inc.',

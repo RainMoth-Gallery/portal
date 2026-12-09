@@ -120,19 +120,19 @@ phone.get('/roster', async (c) => {
         const mine = x.people.some((p) => p.id === me.id);
         if (x.open > 0 && !mine) return (
           <a class="shift open" href={`/roster/take?date=${x.date}&slot=${x.slot}`}>
-            <span><b>{prettyDate(x.date)}</b><small>{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.length ? x.people.map((p) => p.name).join(', ') + ' + ' : ''}{x.open} needed</small></span>
+            <span><b>{prettyDate(x.date)}</b><small>{x.oneOff ? <><b style="color:inherit">{x.label}</b> · </> : null}{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.length ? x.people.map((p) => p.name).join(', ') + ' + ' : ''}{x.open} needed</small></span>
             <b>Take it ›</b>
           </a>
         );
         // Covered, but there's an optional extra place (e.g. a couple doing a shift together).
         if (x.room > 0 && !mine) return (
           <a class="shift extra" href={`/roster/take?date=${x.date}&slot=${x.slot}`}>
-            <span><b>{prettyDate(x.date)}</b><small>{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.map((p) => p.name).join(', ')} · room for {x.room} more</small></span>
+            <span><b>{prettyDate(x.date)}</b><small>{x.oneOff ? <><b style="color:inherit">{x.label}</b> · </> : null}{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.map((p) => p.name).join(', ')} · room for {x.room} more</small></span>
             <b>Join ›</b>
           </a>
         );
         return (
-          <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || 'Nobody yet'}</span></div>
+          <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{x.oneOff ? <><b style="color:inherit">{x.label}</b> · </> : null}{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || 'Nobody yet'}</span></div>
         );
       })}
       <p class="small muted center">Yellow shifts still need a volunteer.{all ? ' Outlined shifts are covered but have room for one more if you’d like to join.' : ' Covered shifts with room for one more are under All shifts.'}</p>
@@ -150,7 +150,7 @@ phone.get('/roster/take', async (c) => {
   return render(c, 'Confirm shift', (
     <PhoneShell label="Step 2 of 2" back="/roster">
       <h1>Is this right?</h1>
-      <div class="panel"><b style="font-size:22px">{prettyDate(date, true)}</b><p style="font-size:18px">{prettyTime(def.start)} – {prettyTime(def.end)}</p><p class="muted">You'll be on with: {(others.results ?? []).map((o) => o.name).join(', ') || 'nobody yet'}</p></div>
+      <div class="panel"><b style="font-size:22px">{prettyDate(date, true)}</b><p style="font-size:18px">{def.oneOff ? <><b>{def.label}</b><br /></> : null}{prettyTime(def.start)} – {prettyTime(def.end)}</p>{def.note ? <p>{def.note}</p> : null}<p class="muted">You'll be on with: {(others.results ?? []).map((o) => o.name).join(', ') || 'nobody yet'}</p></div>
       <p class="muted">We'll email you a reminder the day before. You can drop the shift here up to {s.roster.drop_days_before} days before.</p>
       <form method="post" action="/roster/take" class="stack" style="margin-top:auto">
         <input type="hidden" name="date" value={date} /><input type="hidden" name="slot" value={slot} />
@@ -200,7 +200,7 @@ phone.get('/my-shifts', async (c) => {
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const slotLabel = (date: string, slot: string) => {
     const d = shiftsForDate(s, date).find((x) => x.id === slot);
-    return d ? `${prettyTime(d.start)} – ${prettyTime(d.end)}` : slot;
+    return d ? `${d.oneOff ? `${d.label} · ` : ''}${prettyTime(d.start)} – ${prettyTime(d.end)}` : slot;
   };
   const allSlots = [...new Map(s.hours.flatMap((h) => h.shifts).map((x) => [x.id, x])).values()];
   return render(c, 'My shifts', (

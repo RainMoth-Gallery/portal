@@ -1,4 +1,4 @@
-import { DEFAULTS, type Settings, type SettingsKey } from './defaults';
+import { DEFAULTS, type ExtraShift, type Settings, type SettingsKey } from './defaults';
 import { audit } from './audit';
 
 /** Load all settings: defaults merged with whatever the committee has saved. */
@@ -15,6 +15,7 @@ export async function loadSettings(db: D1Database): Promise<Settings> {
       /* ignore a broken row; defaults stand */
     }
   }
+  out.extras = (await db.prepare('SELECT id, date, start, "end", label, volunteers, max, note, public FROM extra_shifts ORDER BY date, start').all<ExtraShift>().catch(() => ({ results: [] }))).results ?? [];
   return out as Settings;
 }
 

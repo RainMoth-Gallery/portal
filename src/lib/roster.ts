@@ -1,9 +1,11 @@
-import { shiftMax, type Settings, type ShiftDef } from './defaults';
+import { shiftMax, type ExtraShift, type Settings, type ShiftDef } from './defaults';
 import { addDays, daysBetween, today, weekday } from './time';
 import { volunteerBlocked } from './membership';
 
 export type SlotPerson = { id: number; name: string; signupId: number; source: string };
 export type Slot = {
+  note?: string;
+  oneOff?: boolean;
   date: string;
   slot: string;
   label: string;
@@ -20,7 +22,14 @@ export type Day = { date: string; closed: boolean; closureReason: string | null;
 
 export function shiftsForDate(settings: Settings, date: string): ShiftDef[] {
   const d = settings.hours[weekday(date)];
-  return d && d.open ? d.shifts : [];
+  const weekly = d && d.open ? d.shifts : [];
+  const extras = (settings.extras ?? []).filter((x) => x.date === date).map(extraDef);
+  return extras.length ? [...weekly, ...extras].sort((a, b) => a.start.localeCompare(b.start)) : weekly;
+}
+
+/** A one-off shift as a normal shift. Its slot id is 'x' + its row id. */
+export function extraDef(x: ExtraShift): ShiftDef {
+  return { id: `x${x.id}`, label: x.label, start: x.start, end: x.end, volunteers: x.volunteers, ...(x.max ? { max: x.max } : {}), ...(x.note ? { note: x.note } : {}), oneOff: true };
 }
 
 /** Is a date inside a closure? */
@@ -97,11 +106,11 @@ export async function buildRoster(db: D1Database, settings: Settings, from: stri
         .filter((s) => s.date === d && s.slot === def.id)
         .map((s) => ({ id: s.pid, name: s.name, signupId: s.id, source: s.source }));
       return {
-        date: d, slot: def.id, label: def.label, start: def.start, end: def.end, needed: def.volunteers, max: shiftMax(def),
+        date: d, slot: def.id, label: def.label, note: def.note, oneOff: def.oneOff, start: def.start, end: def.end, needed: def.volunteers, max: shiftMax(def),
         people, open: Math.max(0, def.volunteers - people.length), room: Math.max(0, shiftMax(def) - people.length), past: d < now,
       };
     });
-    days.push({ date: d, closed: !!closure || !settings.hours[weekday(d)]?.open, closureReason: closure?.reason ?? null, slots });
+    days.push({ date: d, closed: !!closure || (!settings.hours[weekday(d)]?.open && slots.length === 0), closureReason: closure?.reason ?? null, slots });
   }
   return days;
 }
