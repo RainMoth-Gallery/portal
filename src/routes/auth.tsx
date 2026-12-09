@@ -71,6 +71,8 @@ auth.get('/sign-in', (c) => {
 });
 
 function codePage(c: Context<AppEnv>, email: string, next: string, error?: string) {
+  const s = c.get('settings');
+  const from = `${s.emails.from_name} (${s.emails.from_address})`;
   return render(c, 'Check your email', (
     <SignInShell back="/sign-in">
       <div class="stack-lg" style="padding-top:20px">
@@ -87,7 +89,26 @@ function codePage(c: Context<AppEnv>, email: string, next: string, error?: strin
           </label>
           <button class="btn btn-primary btn-big">Sign in</button>
         </form>
-        <p class="small muted">The code is also in the email's subject line, so you may see it in the notification without opening the email. You can tap the link in the email instead. Can't see it? Check your junk folder. It expires after 15 minutes.</p>
+        <p class="small muted">The email is from <b>{from}</b>. The code is also in its subject line, so you may see it in the notification without opening the email. You can tap the link in the email instead. The code works for 15 minutes.</p>
+        <div class="box stack help-box">
+          <p><b>Not in your inbox?</b> Look in your <b>Junk</b> or <b>Spam</b> folder and search for <b>Rain Moth</b>.</p>
+          <details>
+            <summary>More help finding the email</summary>
+            <ol class="stack small">
+              <li>Wait a minute. It can take a little while to arrive.</li>
+              <li>Open your <b>Junk</b> or <b>Spam</b> folder and search for <b>Rain Moth</b>. Gmail users: also check the <b>Promotions</b> and <b>Updates</b> tabs.</li>
+              <li>Found it there? Mark it <b>Not junk</b> (Outlook, Hotmail) or <b>Not spam</b> (Gmail), then add <b>{s.emails.from_address}</b> to your contacts. Your shift reminders and swap requests will then go to your inbox.</li>
+              <li>Check the email address at the top of this page is the one you gave the gallery. If not, <a href="/sign-in">use a different email</a>.</li>
+              <li>Still nothing after 5 minutes? Send a new code below. Only the newest code works.</li>
+              <li>Still stuck? Ask someone on the committee, or tell the volunteer on the front desk.</li>
+            </ol>
+            <form method="post" action="/sign-in">
+              <input type="hidden" name="email" value={email} />
+              <input type="hidden" name="next" value={next} />
+              <button class="btn">Send a new code</button>
+            </form>
+          </details>
+        </div>
         <a class="btn-link" href="/sign-in">Use a different email</a>
       </div>
     </SignInShell>

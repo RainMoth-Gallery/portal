@@ -930,7 +930,7 @@ committee.post('/volunteers', requirePerm('people.manage'), async (c) => {
     const { token } = await createLoginToken(c.env.DB, id, 60 * 24 * 7);
     await sendTemplate(c.env, s, email, 'welcome', { name: f.name.split(' ')[0], link: `${c.env.BASE_URL}/sign-in/${token}` });
   }
-  return c.redirect(withMsg(`/committee/people/${id}`, `${f.name} can now use the portal.${f.welcome ? ' Welcome email sent.' : ''}${f.skip_induction ? ' Signed off for solo shifts.' : ''}`));
+  return c.redirect(withMsg(`/committee/people/${id}`, `${f.name} can now use the portal.${f.welcome ? ' Welcome email sent. Tell them it may land in their Junk or Spam folder: search for "Rain Moth".' : ''}${f.skip_induction ? ' Signed off for solo shifts.' : ''}`));
 });
 
 const backTo = (id: number, m: string) => withMsg(`/committee/people/${id}`, m);

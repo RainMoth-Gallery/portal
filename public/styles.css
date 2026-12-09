@@ -265,3 +265,5 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px;
 .switch-row input[type="checkbox"] { width: 26px; height: 26px; flex: none; accent-color: var(--red); }
 .switch-row small { display: block; color: var(--muted); }
 .roster-strip a.chip { color: inherit; text-decoration: none; } .roster-strip a.chip.open { color: #fff; } .roster-strip a.chip:hover, .roster-strip a.chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.help-box details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.help-box ol { padding-left: 1.3em; margin: 8px 0 12px; }
