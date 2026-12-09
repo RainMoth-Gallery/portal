@@ -6,7 +6,7 @@ import type { Settings } from './defaults';
 import { loadSettings } from './settings';
 import { nowParts, addDays, prettyDate, prettyTime, monthName, toMinutes, weekday } from './time';
 import { buildRoster, materialiseRegulars, shiftsForDate } from './roster';
-import { sendTemplate, sendEmail, recipientsFor } from './email';
+import { sendTemplate, sendEmail, recipientsFor, fill } from './email';
 import { mirrorToSheets, googleConfigured } from './google';
 import { money } from './money';
 import { type MemberRow, memberStatus, quote, lapseDate, howToPay, memberEvent } from './membership';
@@ -84,7 +84,11 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
     for (const x of day?.slots ?? []) {
       for (const p of x.people) {
         const person = await db.prepare('SELECT email FROM people WHERE id = ? AND active = 1').bind(p.id).first<{ email: string | null }>();
-        if (person?.email) await sendTemplate(env, s, person.email, 'reminder', { name: p.name.split(' ')[0], when: `tomorrow`, shift: `${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}` }, { optional: 'reminder' });
+        if (!person?.email) continue;
+        const vars = { name: p.name.split(' ')[0], when: `tomorrow`, shift: `${x.oneOff ? `${x.label}, ` : ''}${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}` };
+        // Add the day's context (pageant, workshop) and any note on a one-off shift.
+        const extra = [x.note ? `\n\n${x.note}` : '', day.whatsOn.length ? `\n\nAlso on that day:\n${day.whatsOn.map((t) => `- ${t}`).join('\n')}` : ''].join('');
+        await sendEmail(env, s, person.email, fill(s.emails.reminder.subject, vars), fill(s.emails.reminder.body, vars) + extra, { optional: 'reminder' });
       }
     }
     log.push('reminders');

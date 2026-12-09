@@ -5,7 +5,7 @@ import { render, form, msg, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Tip, Pill, areasFor, AREA_HOME, type Area } from '../views/ui';
 import { getCookie, setCookie } from 'hono/cookie';
 import { requireSignIn, can, permissionsOf } from '../lib/auth';
-import { buildRoster, canSignUp, canDrop, insertSignupIfRoom, materialiseRegulars, removeSignup, shiftsForDate } from '../lib/roster';
+import { buildRoster, canSignUp, canDrop, insertSignupIfRoom, materialiseRegulars, removeSignup, shiftsForDate, whatsOnBetween } from '../lib/roster';
 import { shiftMax } from '../lib/defaults';
 import { addDays, today, prettyDate, prettyTime, monthName, prettyStamp, weekday } from '../lib/time';
 import { audit } from '../lib/audit';
@@ -116,8 +116,11 @@ phone.get('/roster', async (c) => {
         <a class="btn btn-sm" href={`/roster?from=${addDays(from, 35)}${all ? '&all=1' : ''}`} aria-label="Later">›</a>
       </div>
       {slots.length === 0 ? <p class="muted">{all ? 'No shifts in this period.' : 'Every shift in this period is covered. Thank you!'}</p> : null}
-      {slots.map((x) => {
+      {slots.map((x, i) => {
         const mine = x.people.some((p) => p.id === me.id);
+        // Day context (pageant, workshop) once, above the first shift of that date.
+        const ctx = x.day.whatsOn.length && slots[i - 1]?.date !== x.date ? <div class="whats-on">{prettyDate(x.date)}: {x.day.whatsOn.join(' · ')}</div> : null;
+        const card = (() => {
         if (x.open > 0 && !mine) return (
           <a class="shift open" href={`/roster/take?date=${x.date}&slot=${x.slot}`}>
             <span><b>{prettyDate(x.date)}</b><small>{x.oneOff ? <><b style="color:inherit">{x.label}</b> · </> : null}{prettyTime(x.start)} – {prettyTime(x.end)} · {x.people.length ? x.people.map((p) => p.name).join(', ') + ' + ' : ''}{x.open} needed</small></span>
@@ -134,6 +137,8 @@ phone.get('/roster', async (c) => {
         return (
           <div class="shift"><span><b>{prettyDate(x.date)}</b><small class="muted">{x.oneOff ? <><b style="color:inherit">{x.label}</b> · </> : null}{prettyTime(x.start)} – {prettyTime(x.end)}</small></span><span style="color:var(--olive)">{x.people.map((p) => (p.id === me.id ? `${p.name} (you)` : p.name)).join(', ') || 'Nobody yet'}</span></div>
         );
+        })();
+        return ctx ? <>{ctx}{card}</> : card;
       })}
       <p class="small muted center">Yellow shifts still need a volunteer.{all ? ' Outlined shifts are covered but have room for one more if you’d like to join.' : ' Covered shifts with room for one more are under All shifts.'}</p>
     </PhoneShell>
@@ -198,6 +203,7 @@ phone.get('/my-shifts', async (c) => {
   const openSwaps = await db.prepare(`SELECT w.id, s.date, s.slot, p.name FROM swap_requests w JOIN shift_signups s ON s.id = w.signup_id JOIN people p ON p.id = w.requested_by
      WHERE w.status = 'open' AND w.requested_by != ? AND s.date >= ? ORDER BY s.date`).bind(p.id, now).all<{ id: number; date: string; slot: string; name: string }>();
   const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const whatsOn = await whatsOnBetween(db, now, addDays(now, 120));
   const slotLabel = (date: string, slot: string) => {
     const d = shiftsForDate(s, date).find((x) => x.id === slot);
     return d ? `${d.oneOff ? `${d.label} · ` : ''}${prettyTime(d.start)} – ${prettyTime(d.end)}` : slot;
@@ -214,6 +220,7 @@ phone.get('/my-shifts', async (c) => {
       <h2>Coming up</h2>
       {(mine.results ?? []).length === 0 ? <p class="muted">No shifts booked. <a href="/roster">Pick one</a>.</p> : null}
       {(mine.results ?? []).map((m) => (
+        <>
         <div class="card stack" style={m.swap ? 'border-color:var(--mustard)' : ''}>
           <div class="row" style="justify-content:space-between"><span><b>{prettyDate(m.date, true)}</b><br /><small>{slotLabel(m.date, m.slot)}{m.source === 'regular' ? ' · regular' : ''}</small></span>{m.swap ? <Pill color="mustard">Swap requested</Pill> : <Pill color="cream">Booked</Pill>}</div>
           {!m.swap ? (
@@ -224,7 +231,9 @@ phone.get('/my-shifts', async (c) => {
           ) : (
             <form method="post" action={`/my-shifts/${m.id}/unswap`}><button class="btn btn-sm btn-block">Cancel swap request</button></form>
           )}
+          {whatsOn.get(m.date)?.length ? <small class="whats-on">Also on: {whatsOn.get(m.date)!.join(' · ')}</small> : null}
         </div>
+        </>
       ))}
       <h2>My regular shift</h2>
       {(regs.results ?? []).map((r) => (

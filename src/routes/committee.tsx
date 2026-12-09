@@ -4,9 +4,9 @@ import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, EVERYDAY_ROLES } from '../lib/auth';
-import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor } from '../lib/roster';
+import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
 import { shiftMax, type Settings } from '../lib/defaults';
-import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday } from '../lib/time';
+import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday, daysBetween } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
@@ -81,6 +81,7 @@ async function RosterStrip({ c, weeksAhead = 5 }: { c: C; weeksAhead?: number })
               {w.map((d) => (
                 <div class={`day ${d.date === now ? 'today' : ''} ${d.closed || !d.slots.length ? 'closed' : ''}`}>
                   <small><b>{dayName(d.date, true)}</b> {Number(d.date.slice(8))}</small>
+                  {d.whatsOn.map((t) => <small class="whats-on">{t}</small>)}
                   {d.closed ? <small class="muted">{d.closureReason ?? 'Closed'}</small> : null}
                   {!d.closed && !d.slots.length ? <small class="muted">Closed</small> : null}
                   {!d.closed ? d.slots.map((x) => (
@@ -479,6 +480,80 @@ committee.post('/roster/one-off/:id/delete', async (c) => {
   await db.prepare('DELETE FROM extra_shifts WHERE id = ?').bind(x.id).run();
   await audit(db, { personId: me(c).id, action: 'roster.one_off_remove', entity: 'extra_shift', entityId: x.id, before: { ...x, people: people.map((p) => p.person_id) } });
   return c.redirect(withMsg('/committee/roster/one-off', `${x.label} removed.${people.length ? ` ${people.length === 1 ? 'The person' : `The ${people.length} people`} on it ${people.length === 1 ? 'has' : 'have'} been emailed.` : ''}`));
+});
+
+// ---------- What's on: context for a day (Christmas pageant, a workshop) ----------
+committee.get('/roster/whats-on', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const now = today(s.gallery.timezone);
+  const notes = (await db.prepare('SELECT id, date_from, date_to, text FROM day_notes WHERE date_to >= ? ORDER BY date_from, id').bind(now).all<{ id: number; date_from: string; date_to: string; text: string }>()).results ?? [];
+  const ws = (await db.prepare('SELECT title, date, start_time FROM workshops WHERE date >= ? ORDER BY date, start_time LIMIT 20').bind(now).all<{ title: string; date: string; start_time: string | null }>()).results ?? [];
+  const when = (a: string, b: string) => (a === b ? prettyDate(a, true) : `${prettyDate(a, true)} to ${prettyDate(b, true)}`);
+  return render(c, "What's on", (
+    <CommitteeShell active="Roster" tab="What's on">
+      <h1>What's on</h1>
+      <Flash msg={msg(c)} />
+      <p class="muted">A short note about a day, like a workshop or the Christmas pageant in town. It shows on the roster calendar, on volunteers' phones, on the desk tablet that day and in the shift reminder email.</p>
+      <section class="box">
+        <h2>Coming up</h2>
+        {notes.length === 0 ? <p class="muted">No notes yet.</p> : notes.map((n) => (
+          <div class="row card">
+            <span class="grow"><b>{n.text}</b><br /><small>{when(n.date_from, n.date_to)}</small></span>
+            {edit(c) ? <form method="post" action={`/committee/roster/whats-on/${n.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form> : null}
+          </div>
+        ))}
+        {ws.length ? (
+          <>
+            <h3>Workshops (added automatically)</h3>
+            {ws.map((w) => <p class="small">{prettyDate(w.date, true)}: {w.title}{w.start_time ? `, ${prettyTime(w.start_time)}` : ''}</p>)}
+            <p class="small muted">Change these in <a href="/committee/settings/workshops">Workshops</a>.</p>
+          </>
+        ) : null}
+      </section>
+      {edit(c) ? (
+        <section class="box">
+          <h2>Add a note</h2>
+          <form method="post" action="/committee/roster/whats-on" class="stack">
+            <label class="field">Note<input name="text" required maxlength={120} placeholder="e.g. Christmas pageant in town, expect crowds from 5pm" /></label>
+            <div class="grid3" style="align-items:end">
+              <label class="field">Date<input type="date" name="from" required min={now} value={now} /></label>
+              <label class="field">Until (optional)<input type="date" name="to" min={now} /></label>
+            </div>
+            <p class="small muted">Leave "Until" empty for a single day. For a whole run of days, like the school holidays, set both.</p>
+            <div><button class="btn btn-primary">Add note</button></div>
+          </form>
+        </section>
+      ) : null}
+    </CommitteeShell>
+  ));
+});
+
+committee.post('/roster/whats-on', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster/whats-on');
+  const s = c.get('settings');
+  const f = await form(c);
+  const back = (m: string) => c.redirect(withMsg('/committee/roster/whats-on', m));
+  const text = (f.text ?? '').trim().slice(0, 120);
+  const from = f.from ?? '';
+  const to = f.to || from;
+  if (!text) return back('Please write the note.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) return back('Please check the dates.');
+  if (to < today(s.gallery.timezone)) return back('That date has already passed.');
+  if (daysBetween(from, to) > 92) return back('Please keep a note to 3 months or less.');
+  const r = await c.env.DB.prepare('INSERT INTO day_notes (date_from, date_to, text, created_by) VALUES (?, ?, ?, ?)').bind(from, to, text, me(c).id).run();
+  await audit(c.env.DB, { personId: me(c).id, action: 'roster.whats_on_add', entity: 'day_note', entityId: Number(r.meta.last_row_id), after: { from, to, text } });
+  return back(`Added: ${text}.`);
+});
+
+committee.post('/roster/whats-on/:id/delete', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster/whats-on');
+  const row = await c.env.DB.prepare('SELECT * FROM day_notes WHERE id = ?').bind(Number(c.req.param('id'))).first<{ id: number; text: string }>();
+  if (row) {
+    await c.env.DB.prepare('DELETE FROM day_notes WHERE id = ?').bind(row.id).run();
+    await audit(c.env.DB, { personId: me(c).id, action: 'roster.whats_on_remove', entity: 'day_note', entityId: row.id, before: row });
+  }
+  return c.redirect(withMsg('/committee/roster/whats-on', row ? `Removed: ${row.text}.` : 'That note has already gone.'));
 });
 
 committee.get('/roster/closures', async (c) => {

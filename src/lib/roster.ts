@@ -1,5 +1,5 @@
 import { shiftMax, type ExtraShift, type Settings, type ShiftDef } from './defaults';
-import { addDays, daysBetween, today, weekday } from './time';
+import { addDays, daysBetween, prettyTime, today, weekday } from './time';
 import { volunteerBlocked } from './membership';
 
 export type SlotPerson = { id: number; name: string; signupId: number; source: string };
@@ -18,7 +18,7 @@ export type Slot = {
   room: number;          // places left before the shift is full (includes optional ones)
   past: boolean;
 };
-export type Day = { date: string; closed: boolean; closureReason: string | null; slots: Slot[] };
+export type Day = { date: string; closed: boolean; closureReason: string | null; slots: Slot[]; whatsOn: string[] };
 
 export function shiftsForDate(settings: Settings, date: string): ShiftDef[] {
   const d = settings.hours[weekday(date)];
@@ -97,6 +97,7 @@ export async function buildRoster(db: D1Database, settings: Settings, from: stri
     .prepare('SELECT date_from, date_to, reason FROM closures WHERE date_to >= ? AND date_from <= ?')
     .bind(from, to)
     .all<{ date_from: string; date_to: string; reason: string }>();
+  const notes = await whatsOnBetween(db, from, to);
   const days: Day[] = [];
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const closure = (closures.results ?? []).find((c) => d >= c.date_from && d <= c.date_to);
@@ -110,7 +111,7 @@ export async function buildRoster(db: D1Database, settings: Settings, from: stri
         people, open: Math.max(0, def.volunteers - people.length), room: Math.max(0, shiftMax(def) - people.length), past: d < now,
       };
     });
-    days.push({ date: d, closed: !!closure || (!settings.hours[weekday(d)]?.open && slots.length === 0), closureReason: closure?.reason ?? null, slots });
+    days.push({ date: d, closed: !!closure || (!settings.hours[weekday(d)]?.open && slots.length === 0), closureReason: closure?.reason ?? null, slots, whatsOn: notes.get(d) ?? [] });
   }
   return days;
 }
@@ -170,4 +171,20 @@ export async function removeSignup(db: D1Database, row: { id: number; date: stri
     db.prepare('DELETE FROM swap_requests WHERE signup_id = ?').bind(row.id),
     db.prepare('DELETE FROM shift_signups WHERE id = ?').bind(row.id),
   ]);
+}
+
+/**
+ * "What's on" for each date in a range: the committee's day notes plus any workshops.
+ * Returns a map of date to lines, workshops first by start time.
+ */
+export async function whatsOnBetween(db: D1Database, from: string, to: string): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  const add = (d: string, t: string) => out.set(d, [...(out.get(d) ?? []), t]);
+  const ws = (await db.prepare('SELECT title, date, start_time, end_time FROM workshops WHERE date BETWEEN ? AND ? ORDER BY date, start_time').bind(from, to)
+    .all<{ title: string; date: string; start_time: string | null; end_time: string | null }>()).results ?? [];
+  for (const w of ws) add(w.date, `Workshop: ${w.title}${w.start_time ? `, ${prettyTime(w.start_time)}${w.end_time ? ` to ${prettyTime(w.end_time)}` : ''}` : ''}`);
+  const notes = (await db.prepare('SELECT date_from, date_to, text FROM day_notes WHERE date_to >= ? AND date_from <= ? ORDER BY date_from, id').bind(from, to)
+    .all<{ date_from: string; date_to: string; text: string }>().catch(() => ({ results: [] as { date_from: string; date_to: string; text: string }[] }))).results ?? [];
+  for (const n of notes) for (let d = n.date_from < from ? from : n.date_from; d <= n.date_to && d <= to; d = addDays(d, 1)) add(d, n.text);
+  return out;
 }

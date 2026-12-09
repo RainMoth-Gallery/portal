@@ -267,3 +267,4 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px;
 .roster-strip a.chip { color: inherit; text-decoration: none; } .roster-strip a.chip.open { color: #fff; } .roster-strip a.chip:hover, .roster-strip a.chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .help-box details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .help-box ol { padding-left: 1.3em; margin: 8px 0 12px; }
+.whats-on { display: block; background: var(--cream, #f6efe0); border-left: 3px solid var(--mustard, #c9a227); padding: 4px 8px; margin: 4px 0; font-size: 14px; border-radius: 4px; }

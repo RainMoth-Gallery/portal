@@ -312,6 +312,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
               const l = logs.find((x) => x.person_id === p.id);
               return <div class="cart-line aside-line"><b>{p.name}</b><span class="muted">since {l ? prettyStamp(l.started_at, s.gallery.timezone).replace(/^\w+, \d+ \w+, /, '') : ''}</span></div>;
             })}
+            {day?.whatsOn.length ? <><span class="eyebrow" style="color:var(--olive)">What's on today</span>{day.whatsOn.map((t) => <div class="whats-on">{t}</div>)}</> : null}
             <span class="eyebrow" style="color:var(--olive)">Rostered today</span>
             {day?.closed ? <div class="notice notice-info">Gallery closed{day.closureReason ? `: ${day.closureReason}` : ''}</div> : null}
             {(day?.slots ?? []).map((x) => (
