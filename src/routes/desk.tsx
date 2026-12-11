@@ -16,6 +16,7 @@ import { nextNumber } from '../lib/numbers';
 import { tipHidden } from './auth';
 import { commissionFor, reversePayment } from '../lib/membership';
 import { teamRoutes, teamLabel, requireShift } from './desk_team';
+import { safeUploadType } from '../lib/uploads';
 
 export const desk = new Hono<AppEnv>();
 desk.use('*', requireDevice);
@@ -234,9 +235,11 @@ desk.post('/petty-cash', async (c) => {
   let receiptKey: string | null = null;
   const file = body.receipt;
   if (!(file instanceof File) || !file.size) return c.redirect(withMsg('/desk/petty-cash', 'Please add a photo of the receipt.'));
+  const type = safeUploadType(file.type, 'image_or_pdf');
+  if (!type || file.size > 8 * 1024 * 1024) return c.redirect(withMsg('/desk/petty-cash', 'The receipt must be a photo (or PDF) under 8 MB.'));
   if (c.env.UPLOADS) {
     receiptKey = `receipts/${today(s.gallery.timezone)}-${crypto.randomUUID()}`;
-    await c.env.UPLOADS.put(receiptKey, file.stream(), { httpMetadata: { contentType: file.type } });
+    await c.env.UPLOADS.put(receiptKey, file.stream(), { httpMetadata: { contentType: type } });
   }
   await addCash(c.env.DB, { kind: 'petty', amount: -amount, note: `${body.what ?? ''} ${body.shop ? 'from ' + body.shop : ''}`.trim(), receiptKey, personId: c.get('deskPerson')?.id, deviceId: c.get('device')!.id });
   return render(c, 'Recorded', <TabletShell title="Petty cash" right={onShift(c)}><Done title="Recorded" text="The cash tin total has gone down, so your end-of-shift count will still match."><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done></TabletShell>);

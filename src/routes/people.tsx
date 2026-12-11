@@ -7,7 +7,7 @@ import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill, areasFor } from '../views/ui';
 import { parsePrefs, OPTIONAL_EMAILS } from '../lib/email';
 import { EmailPrefsFields, prefsFromForm } from './phone';
-import { requireSignIn, requirePerm, can, permissionsOf, rowToPerson } from '../lib/auth';
+import { requireSignIn, requirePerm, can, permissionsOf, rowToPerson, canManagePerson } from '../lib/auth';
 import { today, addDays, prettyDate, prettyStamp } from '../lib/time';
 import { money } from '../lib/money';
 import { audit } from '../lib/audit';
@@ -296,7 +296,11 @@ people.post('/:id{[0-9]+}/details', requirePerm('people.manage'), async (c) => {
   if (!f.name || !email) return c.redirect(withMsg(`/committee/people/${id}`, 'Not saved: a name and email are needed.'));
   const clash = await c.env.DB.prepare('SELECT id FROM people WHERE email = ? AND id != ?').bind(email, id).first();
   if (clash) return c.redirect(withMsg(`/committee/people/${id}`, 'Not saved: someone else already uses that email.'));
-  const before = await c.env.DB.prepare('SELECT name, email, phone, emergency_contact FROM people WHERE id = ?').bind(id).first();
+  const before = await c.env.DB.prepare('SELECT name, email, phone, emergency_contact FROM people WHERE id = ?').bind(id).first<{ email: string | null }>();
+  // A new email address means whoever reads that inbox can sign in as this person.
+  if (before && (before.email ?? '').toLowerCase() !== email && id !== me(c).id && !(await canManagePerson(c, id))) {
+    return c.redirect(withMsg(`/committee/people/${id}`, 'Not saved: only the chair, treasurer or secretary can change the email of someone with a committee or office-bearer role.'));
+  }
   await c.env.DB.prepare('UPDATE people SET name = ?, email = ?, phone = ?, emergency_contact = ? WHERE id = ?').bind(f.name, email, f.phone || null, f.emergency_contact || null, id).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'person.update', entity: 'person', entityId: id, before, after: { name: f.name, email, phone: f.phone, emergency_contact: f.emergency_contact } });
   return c.redirect(withMsg(`/committee/people/${id}`, 'Details saved.'));

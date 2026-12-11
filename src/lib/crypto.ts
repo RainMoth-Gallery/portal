@@ -80,3 +80,10 @@ export async function decryptJson<T>(keyB64: string, payload: string): Promise<T
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(ivB64) }, key, fromB64(ctB64));
   return JSON.parse(new TextDecoder().decode(pt)) as T;
 }
+
+/** The secret that signs cookies and links. Never falls back to a made-up value except in demo mode. */
+export function sessionSecret(env: { SESSION_SECRET?: string; DEMO_MODE?: string }): string {
+  if (env.SESSION_SECRET) return env.SESSION_SECRET;
+  if (env.DEMO_MODE === 'true') return 'dev-secret';
+  throw new Error('SESSION_SECRET is not set');
+}

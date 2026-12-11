@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill } from '../views/ui';
-import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, EVERYDAY_ROLES } from '../lib/auth';
+import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, canManagePerson, canRestorePerson, EVERYDAY_ROLES } from '../lib/auth';
 import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
 import { shiftMax, type Settings } from '../lib/defaults';
 import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday, daysBetween } from '../lib/time';
@@ -17,6 +17,7 @@ import { MessageList } from './shared';
 import { ContactsList } from './contacts';
 import { personStatus, memberStatus, STATUS_LABEL, GOOD_STANDING } from '../lib/membership';
 import type { Child } from 'hono/jsx';
+import { serveUpload } from '../lib/uploads';
 
 export const committee = new Hono<AppEnv>();
 committee.use('*', requireSignIn, requirePerm('committee.view'));
@@ -757,7 +758,7 @@ committee.get('/receipt', requirePerm('money.view'), async (c) => {
   if (!key.startsWith('receipts/') || !c.env.UPLOADS) return c.notFound();
   const obj = await c.env.UPLOADS.get(key);
   if (!obj) return c.notFound();
-  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'image/jpeg', 'cache-control': 'private' } });
+  return serveUpload(obj, 'private');
 });
 
 committee.get('/export/sales.csv', requirePerm('money.view'), async (c) => {
@@ -995,7 +996,7 @@ committee.get('/upload', requirePerm('applications'), async (c) => {
   if (!key.startsWith('applications/') || !c.env.UPLOADS) return c.notFound();
   const obj = await c.env.UPLOADS.get(key);
   if (!obj) return c.notFound();
-  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'image/jpeg', 'cache-control': 'private, max-age=3600' } });
+  return serveUpload(obj, 'private, max-age=3600');
 });
 
 // ---------- Registers ----------
@@ -1121,6 +1122,7 @@ committee.post('/volunteers', requirePerm('people.manage'), async (c) => {
 const backTo = (id: number, m: string) => withMsg(`/committee/people/${id}`, m);
 
 const ROLES_REFUSED = 'Not saved: only the chair, treasurer or secretary can give or take away roles other than volunteer and artist.';
+const PROTECTED_REFUSED = 'Not done: this person has a committee or office-bearer role, so only the chair, treasurer or secretary can do this.';
 
 /** Volunteer and artist can be changed by anyone who manages people; other roles need "Change roles". */
 async function rolesChangeAllowed(c: Parameters<typeof canEditRoles>[0], before: string[], after: string[]): Promise<boolean> {
@@ -1148,6 +1150,7 @@ committee.post('/volunteers/:id/roles', requirePerm('people.manage'), async (c) 
 // Each person sets their own tablet PIN at the tablet. The committee can only clear a forgotten one.
 committee.post('/volunteers/:id/pin/clear', requirePerm('people.manage'), async (c) => {
   const id = Number(c.req.param('id'));
+  if (id !== me(c).id && !(await canManagePerson(c, id))) return c.redirect(backTo(id, PROTECTED_REFUSED));
   await c.env.DB.prepare('UPDATE people SET pin_hash = NULL, pin_fails = 0, pin_locked_until = NULL WHERE id = ?').bind(id).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'person.pin_clear', entity: 'person', entityId: id });
   return c.redirect(backTo(id, 'PIN cleared. They choose a new one next time they pick their name on the tablet.'));
@@ -1156,6 +1159,7 @@ committee.post('/volunteers/:id/pin/clear', requirePerm('people.manage'), async 
 committee.post('/volunteers/:id/remove', requirePerm('people.manage'), async (c) => {
   const id = Number(c.req.param('id'));
   if (id === me(c).id) return c.redirect(backTo(id, 'You can’t remove yourself.'));
+  if (!(await canManagePerson(c, id))) return c.redirect(backTo(id, PROTECTED_REFUSED));
   await c.env.DB.prepare('UPDATE people SET active = 0 WHERE id = ?').bind(id).run();
   await endAllSessions(c.env.DB, id);
   await c.env.DB.prepare('UPDATE devices SET current_person_id = NULL WHERE current_person_id = ?').bind(id).run();
@@ -1164,6 +1168,7 @@ committee.post('/volunteers/:id/remove', requirePerm('people.manage'), async (c)
   return c.redirect(backTo(id, 'Access removed. They have been signed out everywhere.'));
 });
 committee.post('/volunteers/:id/restore', requirePerm('people.manage'), async (c) => {
+  if (!(await canRestorePerson(c, Number(c.req.param('id'))))) return c.redirect(backTo(Number(c.req.param('id')), PROTECTED_REFUSED));
   await c.env.DB.prepare('UPDATE people SET active = 1 WHERE id = ?').bind(Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'person.restore', entity: 'person', entityId: c.req.param('id') });
   return c.redirect(backTo(Number(c.req.param('id')), 'Access restored.'));

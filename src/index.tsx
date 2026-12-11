@@ -16,6 +16,7 @@ import { people, committeeSearch } from './routes/people';
 import { artist } from './routes/artist';
 import { phone } from './routes/phone';
 import { runJobs } from './lib/jobs';
+import { serveUpload } from './lib/uploads';
 
 const app = new Hono<AppEnv>();
 
@@ -34,9 +35,9 @@ app.use('*', secureHeaders({
   crossOriginResourcePolicy: false,
 }));
 
-// Refuse to run live without the secrets that protect sign-in.
+// Refuse to run without the secret that protects sign-in, wherever it runs. Only demo mode may go without.
 app.use('*', async (c, next) => {
-  if (c.env.DEMO_MODE !== 'true' && c.env.BASE_URL?.startsWith('https://') && !c.env.SESSION_SECRET) {
+  if (c.env.DEMO_MODE !== 'true' && !c.env.SESSION_SECRET) {
     return c.text('The portal is not fully set up yet (SESSION_SECRET is missing).', 503);
   }
   await next();
@@ -48,7 +49,7 @@ app.get('/media/*', async (c) => {
   if (!key.startsWith('media/') || !c.env.UPLOADS) return c.notFound();
   const obj = await c.env.UPLOADS.get(key);
   if (!obj) return c.notFound();
-  return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType ?? 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+  return serveUpload(obj, 'public, max-age=86400');
 });
 
 app.get('/healthz', (c) => c.text('ok'));

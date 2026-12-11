@@ -13,7 +13,8 @@ import { prettyDate, prettyStamp, today } from '../lib/time';
 import { audit } from '../lib/audit';
 import { googleConfigured, mirrorToSheets, listGuideDocs, folderIdFrom, driveRoot } from '../lib/google';
 import { textToHtml } from '../lib/sanitize';
-import { sendTemplate, recipientsFor } from '../lib/email';
+import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
+import { safeUploadType } from '../lib/uploads';
 
 export const settingsRoutes = new Hono<AppEnv>();
 settingsRoutes.use('*', requireSignIn, requirePerm('committee.view'));
@@ -238,8 +239,8 @@ settingsRoutes.get('/:section', async (c) => {
           <CB label="Volunteers whose membership has lapsed can't pick up new shifts" name="block_lapsed_volunteers" checked={ms.block_lapsed_volunteers} />
           <p class="small muted">Leave that last one off until everyone's membership has been entered.</p>
           <h3>Paying by bank transfer</h3>
-          <div class="grid3"><F label="Account name" name="bank_name" value={ms.bank.account_name} /><F label="BSB" name="bank_bsb" value={ms.bank.bsb} inputmode="numeric" /><F label="Account number" name="bank_account" value={ms.bank.account} inputmode="numeric" /></div>
-          <p class="small muted">Shown to members with their member number as the reference. Leave blank to offer paying at the gallery only.</p>
+          <div class="grid3"><F label="Account name" name="bank_name" value={ms.bank.account_name} readonly={!can(c, 'money.edit')} /><F label="BSB" name="bank_bsb" value={ms.bank.bsb} inputmode="numeric" readonly={!can(c, 'money.edit')} /><F label="Account number" name="bank_account" value={ms.bank.account} inputmode="numeric" readonly={!can(c, 'money.edit')} /></div>
+          <p class="small muted">Shown to members with their member number as the reference. Leave blank to offer paying at the gallery only. {can(c, 'money.edit') ? 'The chair and treasurer get an email whenever this changes.' : 'Only the treasurer can change these.'}</p>
           <h3>Member numbers</h3>
           <div class="grid3"><F label="Prefix" name="no_prefix" value={ms.member_no_prefix} /><F label="Digits" name="no_digits" type="number" value={ms.member_no_digits} /><F label="Next number" name="no_next" type="number" value={ms.member_no_next} /></div>
           <TA label="Note shown on the join form" name="join_note" value={ms.join_note} rows={3} />
@@ -596,16 +597,29 @@ settingsRoutes.post('/:section', async (c) => {
       const prefix = str(b, 'no_prefix') || 'M-';
       const digits = Math.max(1, Math.min(8, num(b, 'no_digits', 4)));
       if (await db.prepare('SELECT 1 FROM members WHERE member_no = ?').bind(formatCode(prefix, digits, next)).first()) return back('That next member number is already used. Choose a higher number.');
+      // The account members pay into: changing it could send their money to someone else, so only
+      // the treasurer (money.edit) can, and the chair and treasurer are told every time it changes.
+      const askedBank = { account_name: str(b, 'bank_name'), bsb: str(b, 'bank_bsb'), account: str(b, 'bank_account') };
+      const bankChanged = 'bank_name' in b && (askedBank.account_name !== ms.bank.account_name || askedBank.bsb !== ms.bank.bsb || askedBank.account !== ms.bank.account);
+      if (bankChanged && !can(c, 'money.edit')) return back('Not saved: only the treasurer can change the bank account members pay into.');
+      const bank = bankChanged ? askedBank : ms.bank;
       await saveSetting(db, 'membership', {
         ...ms, types,
         year_start_month: Math.min(12, Math.max(1, num(b, 'year_start_month', 1))),
         grace_months: Math.max(0, num(b, 'grace_months', 3)),
         reminder_days_before: Math.max(0, num(b, 'reminder_days_before', 30)),
         pro_rata: !!str(b, 'pro_rata'), round_to_dollar: !!str(b, 'round_to_dollar'), block_lapsed_volunteers: !!str(b, 'block_lapsed_volunteers'),
-        bank: { account_name: str(b, 'bank_name'), bsb: str(b, 'bank_bsb'), account: str(b, 'bank_account') },
+        bank,
         member_no_prefix: prefix, member_no_digits: digits, member_no_next: next,
         join_note: str(b, 'join_note') || ms.join_note,
       }, pid);
+      if (bankChanged) {
+        const who = c.get('person')!.name;
+        await audit(db, { personId: pid, action: 'membership.bank_change', before: ms.bank, after: bank });
+        const show = (x: typeof bank) => [x.account_name, x.bsb && `BSB ${x.bsb}`, x.account && `account ${x.account}`].filter(Boolean).join(', ') || '(none)';
+        await sendEmail(c.env, s, await recipientsFor(db, ['treasurer', 'president']), 'Membership bank account changed',
+          `${who} changed the bank account shown to members for paying by bank transfer.\n\nWas: ${show(ms.bank)}\nNow: ${show(bank)}\n\nIf you didn't expect this, check it straight away: ${c.env.BASE_URL}/committee/settings/membership`);
+      }
       return back();
     }
     case 'item_numbers': {
@@ -648,9 +662,10 @@ settingsRoutes.post('/:section', async (c) => {
         let photo = str(b, `o${i}_photo`);
         const file = b[`o${i}_file`];
         if (file instanceof File && file.size && c.env.UPLOADS) {
-          if (file.size > 8 * 1024 * 1024 || !file.type.startsWith('image/')) return back('Photos must be images under 8 MB.');
+          const type = safeUploadType(file.type, 'image');
+          if (file.size > 8 * 1024 * 1024 || !type) return back('Photos must be JPG, PNG or WebP images under 8 MB.');
           const key = `media/checklist-${crypto.randomUUID()}`;
-          await c.env.UPLOADS.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+          await c.env.UPLOADS.put(key, file.stream(), { httpMetadata: { contentType: type } });
           photo = `/${key}`;
         }
         open.push({ title, text: str(b, `o${i}_text`), photo, ask: str(b, `o${i}_ask`) === 'float' ? 'float' : '' });
