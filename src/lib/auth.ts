@@ -2,7 +2,7 @@ import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import type { AppEnv, Person, Device } from '../env';
 import { loadSettings } from './settings';
-import { sha256, hmac, randomToken, randomDigits, timingSafeEqual } from './crypto';
+import { sha256, hmac, randomToken, randomDigits, timingSafeEqual, sessionSecret } from './crypto';
 import { isoIn, isoNow } from './time';
 import type { Settings } from './defaults';
 
@@ -108,7 +108,7 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
   const pin = getCookie(c, PIN_COOKIE);
   if (pin && c.get('device')) {
     const [pid, exp, sig] = pin.split('.');
-    const secret = c.env.SESSION_SECRET ?? 'dev-secret';
+    const secret = sessionSecret(c.env);
     if (Number(exp) > Date.now() && timingSafeEqual(sig ?? '', await hmac(secret, `${pid}.${exp}.${c.get('device')!.id}`))) {
       c.set('pinPerson', await getPerson(db, Number(pid)));
     }
@@ -205,7 +205,7 @@ export async function setPinCookie(c: Context<AppEnv>, personId: number) {
   const device = c.get('device');
   if (!device) return;
   const exp = Date.now() + PIN_MINUTES * 60000;
-  const sig = await hmac(c.env.SESSION_SECRET ?? 'dev-secret', `${personId}.${exp}.${device.id}`);
+  const sig = await hmac(sessionSecret(c.env), `${personId}.${exp}.${device.id}`);
   setCookie(c, PIN_COOKIE, `${personId}.${exp}.${sig}`, { httpOnly: true, secure: secureCookies(c), sameSite: 'Strict', path: '/', maxAge: PIN_MINUTES * 60 });
 }
 
@@ -220,17 +220,52 @@ function secureCookies(c: Context<AppEnv>) {
 /** Roles anyone with "Add and remove people" may give or take away. Every other role needs "roles.edit". */
 export const EVERYDAY_ROLES = ['volunteer', 'artist'];
 
+function rolesEditRoles(c: Context<AppEnv>): string[] {
+  return Object.entries(c.get('settings').roles).filter(([, perms]) => perms.includes('roles.edit')).map(([r]) => r);
+}
+
+async function countHolders(c: Context<AppEnv>, activeOnly: boolean): Promise<number> {
+  const holders = rolesEditRoles(c);
+  const rows = (await c.env.DB.prepare(`SELECT roles FROM people${activeOnly ? ' WHERE active = 1' : ''}`).all<{ roles: string }>()).results ?? [];
+  return rows.filter((r) => safeJson<string[]>(r.roles, []).some((x) => holders.includes(x))).length;
+}
+
 /**
- * Can this person change roles (other than volunteer and artist)? Normally only the chair, treasurer
- * and secretary ("roles.edit"). Safety net: if nobody active holds roles.edit, anyone with
- * "Add and remove people" can, so the committee can never be locked out.
+ * Can this person change roles (other than volunteer and artist)? Only the chair, treasurer and
+ * secretary ("roles.edit"). One exception for first set-up: while nobody at all (signed in or with
+ * access removed) holds a role with roles.edit, anyone with "Add and remove people" can give one out.
+ * Removing someone's access does NOT reopen it, so a committee member can't remove the chair,
+ * treasurer and secretary and then make themselves treasurer.
  */
 export async function canEditRoles(c: Context<AppEnv>): Promise<boolean> {
   if (can(c, 'roles.edit')) return true;
   if (!can(c, 'people.manage')) return false;
-  const holders = Object.entries(c.get('settings').roles).filter(([, perms]) => perms.includes('roles.edit')).map(([r]) => r);
-  const rows = (await c.env.DB.prepare('SELECT roles FROM people WHERE active = 1').all<{ roles: string }>()).results ?? [];
-  return !rows.some((r) => safeJson<string[]>(r.roles, []).some((x) => holders.includes(x)));
+  return (await countHolders(c, false)) === 0;
+}
+
+/** Someone with a role other than volunteer or artist (committee, treasurer, chair and so on). */
+export async function isPrivileged(db: D1Database, personId: number): Promise<boolean> {
+  const row = await db.prepare('SELECT roles FROM people WHERE id = ?').bind(personId).first<{ roles: string }>();
+  return safeJson<string[]>(row?.roles ?? null, []).some((r) => !EVERYDAY_ROLES.includes(r));
+}
+
+/**
+ * Changing a privileged person's email, removing their access or clearing their PIN could hand their
+ * access to someone else, so it needs the same permission as changing roles.
+ */
+export async function canManagePerson(c: Context<AppEnv>, personId: number): Promise<boolean> {
+  if (!(await isPrivileged(c.env.DB, personId))) return true;
+  return canEditRoles(c);
+}
+
+/**
+ * Bringing back the access of someone who already held a roles.edit role. Allowed for anyone with
+ * "Add and remove people" when no one active holds roles.edit, so the committee is never locked out.
+ * It only restores the original person (their email can't be changed without roles.edit).
+ */
+export async function canRestorePerson(c: Context<AppEnv>, personId: number): Promise<boolean> {
+  if (await canManagePerson(c, personId)) return true;
+  return can(c, 'people.manage') && (await countHolders(c, true)) === 0;
 }
 
 // ---- Guards ----

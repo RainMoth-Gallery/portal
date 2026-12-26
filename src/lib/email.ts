@@ -1,6 +1,6 @@
 import type { Bindings } from '../env';
 import type { Settings } from './defaults';
-import { hmac, timingSafeEqual } from './crypto';
+import { hmac, timingSafeEqual, sessionSecret } from './crypto';
 
 /**
  * Emails people can turn off in My email settings (or with the link at the bottom of each one).
@@ -37,7 +37,7 @@ export async function wantsEmail(db: D1Database, emails: string[], kind: Optiona
 }
 
 async function stopSig(env: Bindings, email: string, kind: string) {
-  return hmac(env.SESSION_SECRET ?? 'dev-secret', `stop:${email.toLowerCase()}:${kind}`);
+  return hmac(sessionSecret(env), `stop:${email.toLowerCase()}:${kind}`);
 }
 
 export async function stopLink(env: Bindings, email: string, kind: OptionalEmail) {
