@@ -7,6 +7,7 @@ import { today, addDays, weekday } from '../lib/time';
 import { sendTemplate, recipientsFor, sendEmail } from '../lib/email';
 import { turnstileOk } from '../lib/turnstile';
 import { overLimit, clientIp } from '../lib/ratelimit';
+import { safeUploadType } from '../lib/uploads';
 
 export const publicApi = new Hono<AppEnv>();
 
@@ -88,10 +89,11 @@ publicApi.post('/apply', async (c) => {
   if (files.length > MAX_IMAGES) return reply(false, `Please send up to ${MAX_IMAGES} images.`);
   const keys: string[] = [];
   for (const f of files) {
-    if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(f.type) || f.size > MAX_IMAGE_BYTES) return reply(false, 'Images must be JPG, PNG or WebP and under 8 MB each.');
+    const type = safeUploadType(f.type, 'image');
+    if (!type || f.size > MAX_IMAGE_BYTES) return reply(false, 'Images must be JPG, PNG or WebP and under 8 MB each.');
     if (!c.env.UPLOADS) continue;
     const key = `applications/${call.id}/${crypto.randomUUID()}`;
-    await c.env.UPLOADS.put(key, f.stream(), { httpMetadata: { contentType: f.type } });
+    await c.env.UPLOADS.put(key, f.stream(), { httpMetadata: { contentType: type } });
     keys.push(key);
   }
   await db.prepare('INSERT INTO applications (call_id, name, email, phone, town, website, medium, works_count, price_range, statement, image_keys) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
