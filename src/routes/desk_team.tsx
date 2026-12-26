@@ -4,7 +4,7 @@
 import type { Context, Hono } from 'hono';
 import type { AppEnv, Person } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { TabletShell, Flash, Tip, Steps, MoneyInput, Done, Pill, PinPad } from '../views/ui';
+import { TabletShell, Flash, Steps, MoneyInput, Done, Pill, PinPad } from '../views/ui';
 import { hashPin, verifyPin } from '../lib/crypto';
 import { getPerson } from '../lib/auth';
 import { buildRoster, currentSlot } from '../lib/roster';
@@ -13,7 +13,6 @@ import { toCents, money } from '../lib/money';
 import { tinBalance, addCash, eftposSince, cashSalesSince, recordCount, tinHasHistory } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { sendEmail, sendTemplate, recipientsFor } from '../lib/email';
-import { tipHidden } from './auth';
 import { ContactsList } from './contacts';
 import { MessageList, postMessage, editMessage, deleteMessage, markDone, unreadMessages, mustReadCount, guidesFor, guideBody, ackGuide } from './shared';
 
@@ -21,21 +20,6 @@ type C = Context<AppEnv>;
 type Log = { id: number; date: string; slot: string | null; person_id: number; device_id: number; started_at: string; ended_at: string | null; joined_as: string; cash_counted_cents: number | null; cash_expected_cents: number | null; eftpos_slip_cents: number | null; eftpos_expected_cents: number | null; diff_note: string | null; checklist_open: string | null; float_counted_cents: number | null };
 
 const first = (p: { name: string }) => p.name.split(' ')[0];
-
-/** Simple line icons for the desk tiles (drawn in the tile's text colour). */
-const ICONS: Record<string, string> = {
-  dollar: 'M12 2v20M17 6.5c-1-1.6-2.8-2.5-5-2.5-3 0-5 1.6-5 4s2 3.3 5 4 5 1.7 5 4.2-2.2 4-5 4c-2.4 0-4.3-1-5.3-2.7',
-  smile: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM8 14.5c1 1.4 2.4 2 4 2s3-.6 4-2M9 9.5h.01M15 9.5h.01',
-  plus: 'M12 4v16M4 12h16',
-  home: 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5',
-  lock: 'M6 11h12v10H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11',
-  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
-  help: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM9.2 9a3 3 0 0 1 5.8 1c0 2-3 2.6-3 4.5M12 17.5h.01',
-};
-const Icon = ({ name }: { name: string }) => (
-  <svg class="tile-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d={ICONS[name]} /></svg>
-);
-
 
 // ---------- Volunteer tablet PINs ----------
 const PIN_TRIES = 5;
@@ -272,57 +256,73 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     // A sale left unfinished on this tablet (kept for later)
     const draft = await db.prepare('SELECT lines FROM sale_drafts WHERE device_id = ?').bind(c.get('device')!.id).first<{ lines: string }>();
     const pending = (() => { try { const v = JSON.parse(draft?.lines ?? '{}'); const lines = Array.isArray(v) ? v : v.lines ?? []; return lines.length ? lines.reduce((t: number, l: any) => t + l.priceCents * l.qty, 0) - (v.voucher?.cents ?? 0) : null; } catch { return null; } })();
-    const logs = team.length ? (await db.prepare(`SELECT person_id, started_at FROM shift_logs WHERE device_id = ? AND ended_at IS NULL`).bind(c.get('device')!.id).all<{ person_id: number; started_at: string }>()).results ?? [] : [];
+    // Shown only on the days they matter.
+    const collecting = team.length ? (await db.prepare(`SELECT (SELECT COUNT(*) FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE l.red_dot = 1 AND l.collected_at IS NULL AND s.status = 'ok' AND (l.collect_after IS NULL OR l.collect_after <= ?)) + (SELECT COUNT(*) FROM artist_returns WHERE returned_at IS NULL) AS n`).bind(date).first<{ n: number }>())?.n ?? 0 : 0;
+    const workshop = team.length ? await db.prepare('SELECT title FROM workshops WHERE date = ? ORDER BY start_time LIMIT 1').bind(date).first<{ title: string }>() : null;
+    const mins = nowParts(s.gallery.timezone).minutes;
+    const next = team.length && !day?.closed ? (day?.slots ?? []).find((x) => { const [h, m] = x.start.split(':').map(Number); return h * 60 + m > mins; }) : undefined;
+    const newMsgs = unread.length === 1 && team.length === 1 ? <span class="badge">{unread[0].n}</span> : unread.length ? <small>{unread.map((x) => `${first(x.p)} ${x.n} new`).join(', ')}</small> : null;
     return render(c, 'Desk home', (
-      <TabletShell title="Desk home" home={false} right={<><span class="dot" aria-hidden="true" /> All saved</>}>
-        <div class="tablet-body">
-          <main class="tablet-main desk-home">
-            <h1 class="sr-only">Desk home</h1>
-            <Flash msg={msg(c)} />
-            {team.length && pending != null ? <a class="notice notice-warn row" href="/desk/sales" style="text-decoration:none;justify-content:space-between"><span>A sale is waiting to be finished: <b>{money(pending)}</b></span><b>Open it</b></a> : null}
-            {team.length ? (
-              <div class="grid2 home-row1">
-                <a class="big-tile olive" href="/desk/sales"><Icon name="dollar" /><span><b>Sales</b><small>Item number or quick buttons · cash, EFTPOS or voucher</small></span></a>
-                <a class="big-tile mustard" href="/desk/visitors"><Icon name="smile" /><span><b>Visitors</b><small>Tap for every group that comes in</small></span></a>
+      <TabletShell title={prettyDate(date, true)} home={false} right={teamLabel(c)}>
+        <main class="desk-simple">
+          <h1 class="sr-only">Desk home</h1>
+          <Flash msg={msg(c)} />
+          {day?.closed ? <div class="notice notice-info">The gallery is closed today{day.closureReason ? `: ${day.closureReason}` : ''}.</div> : null}
+          {(day?.whatsOn ?? []).map((w) => <div class="notice notice-info">Today: {w}</div>)}
+          {team.length && pending != null ? <a class="notice notice-warn row" href="/desk/sales" style="text-decoration:none;justify-content:space-between"><span>A sale is waiting to be finished: <b>{money(pending)}</b></span><b>Open it</b></a> : null}
+          {team.length ? <>
+            <div class="desk-row two big">
+              <a class="desk-btn mustard" href="/desk/visitors">Visitors</a>
+              <a class="desk-btn olive" href="/desk/sales">Sales</a>
+            </div>
+            {collecting || workshop ? (
+              <div class="desk-row two">
+                {collecting ? <a class="desk-btn today" href="/desk/collections">Picking up a sale</a> : null}
+                {workshop ? <a class="desk-btn today" href="/desk/workshops"><span>Workshop today<small>{workshop.title}</small></span></a> : null}
               </div>
             ) : null}
-            <div class={`grid3 home-row2${team.length ? '' : ' alone'}`} style={`--cols:${team.length ? 4 : 2}`}>
-              {state.open
-                ? <a class="big-tile" href="/desk/who"><Icon name="plus" /><span><b>Join shift</b><small>The gallery is open. Add yourself</small></span></a>
-                : <a class="big-tile olive" href="/desk/who"><Icon name="home" /><span><b>Start shift</b><small>Handover notes and opening up</small></span><span class="tile-cta" aria-hidden="true">Press here to start</span></a>}
-              {team.length ? <a class="big-tile" href="/desk/end"><Icon name="lock" /><span><b>End shift</b><small>Leave, hand over or close</small></span></a> : null}
-              {team.length ? <a class="big-tile" href="/desk/messages"><Icon name="mail" /><span><b>Messages</b><small>{unread.length ? unread.map((x) => `${first(x.p)} ${x.n}`).join(' · ') + ' new' : 'Shift notes and committee'}</small></span></a> : null}
-              <a class="big-tile" href="/desk/guides"><Icon name="help" /><span><b>How do I…?</b><small>{must.length ? must.map((x) => `${first(x.p)}: ${x.n} must‑read`).join(' · ') : 'Guides'}</small></span>{team.length ? null : <span class="tile-cta" aria-hidden="true">Press here for guides</span>}</a>
+            <div class="desk-row three">
+              <a class="desk-btn" href="/desk/messages"><span>Messages {newMsgs}</span></a>
+              <a class="desk-btn" href="/desk/guides"><span>Help{must.length ? <small>Please read: {must.map((x) => first(x.p)).join(', ')}</small> : null}</span></a>
+              <a class="desk-btn" href="/desk/end">End my shift</a>
             </div>
-            {team.length ? (
-              <nav class="grid3 home-tasks" aria-label="More tasks">
-                <a class="btn" href="/desk/collections">Collections</a>
-                <a class="btn" href="/desk/workshops">Workshops</a>
-                <a class="btn btn-primary" href="/desk/report">Report a problem</a>
-                <a class="btn" href="/desk/petty-cash">Petty cash</a>
-                <a class="btn" href="/desk/mailing-list">Friends of the Rain Moth</a>
-              </nav>
-            ) : null}
-            <Tip id="desk-start" title="Tap Start or Join when you arrive" text="Everyone on shift taps their name, so your hours count. The first person in does the opening checklist; anyone after that just joins." hidden={tipHidden(c, 'desk-start')} back="/desk" />
-          </main>
-          <aside class="tablet-aside">
-            <div><span class="muted">Today</span><h2 style="font-size:24px;font-weight:600">{prettyDate(date, true)}</h2></div>
-            <span class="eyebrow" style="color:var(--olive)">On shift now</span>
-            {team.length === 0 ? <p class="aside-line" style="padding:0">Nobody yet.</p> : team.map((p) => {
-              const l = logs.find((x) => x.person_id === p.id);
-              return <div class="cart-line aside-line"><b>{p.name}</b><span class="muted">since {l ? prettyStamp(l.started_at, s.gallery.timezone).replace(/^\w+, \d+ \w+, /, '') : ''}</span></div>;
-            })}
-            {day?.whatsOn.length ? <><span class="eyebrow" style="color:var(--olive)">What's on today</span>{day.whatsOn.map((t) => <div class="whats-on">{t}</div>)}</> : null}
-            <span class="eyebrow" style="color:var(--olive)">Rostered today</span>
-            {day?.closed ? <div class="notice notice-info">Gallery closed{day.closureReason ? `: ${day.closureReason}` : ''}</div> : null}
-            {(day?.slots ?? []).map((x) => (
-              <div class="cart-line aside-line"><span>{x.people.map((p) => first(p)).join(', ') || 'Nobody yet'}</span><span class="muted">{prettyTime(x.start)} – {prettyTime(x.end)}</span></div>
-            ))}
-            <div class="grow" />
-            <a class="btn" href="/desk/contacts">Contacts</a>
-            <a class="btn" href="/desk/committee-tasks"><span aria-hidden="true">🔒︎</span> Committee &amp; treasurer</a>
-          </aside>
-        </div>
+            <div class="desk-row two small">
+              <a class="desk-btn" href="/desk/who">Someone else has arrived</a>
+              <a class="desk-btn" href="/desk/more">More</a>
+            </div>
+            {next ? <p class="center" style="font-size:19px">{next.people.length ? <>Next shift: <b>{next.people.map(first).join(', ')}</b> at {prettyTime(next.start)}</> : <b>Nobody is on the next shift at {prettyTime(next.start)}</b>}</p> : null}
+          </> : <>
+            <div class="desk-row one big">
+              <a class="desk-btn olive" href="/desk/who">{state.open ? 'Join the shift' : 'Start my shift'}</a>
+            </div>
+            <div class="desk-row two">
+              <a class="desk-btn" href="/desk/guides">Help</a>
+              <a class="desk-btn" href="/desk/more">More</a>
+            </div>
+          </>}
+        </main>
+      </TabletShell>
+    ));
+  });
+
+  // Everything that isn't needed on most shifts.
+  desk.get('/more', (c) => {
+    const on = c.get('onShift').length > 0;
+    return render(c, 'More', (
+      <TabletShell title="More" right={teamLabel(c)}>
+        <main class="desk-simple">
+          <h1 class="sr-only">More</h1>
+          <div class="desk-row three">
+            {on ? <>
+              <a class="desk-btn" href="/desk/petty-cash">Petty cash</a>
+              <a class="desk-btn" href="/desk/collections">Picking up a sale</a>
+              <a class="desk-btn" href="/desk/workshops">Workshops</a>
+              <a class="desk-btn" href="/desk/mailing-list">Newsletter sign-up</a>
+            </> : null}
+            <a class="desk-btn" href="/desk/contacts">Contacts</a>
+            <a class="desk-btn" href="/desk/committee-tasks">Committee and treasurer</a>
+          </div>
+        </main>
       </TabletShell>
     ));
   });
@@ -879,13 +879,14 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const team = c.get('onShift');
     const list = await guidesFor(c.env.DB, 0);
     const perPerson = await Promise.all(team.map(async (p) => ({ p, g: await guidesFor(c.env.DB, p.id) })));
-    return render(c, 'How do I…?', (
-      <TabletShell title="How do I…?" right={teamLabel(c)}>
+    return render(c, 'Help', (
+      <TabletShell title="Help" right={teamLabel(c)}>
         <div class="tablet-main" style="max-width:900px;margin:0 auto;width:100%">
-          <h1>Guides</h1>
+          <a class="desk-btn" href="/desk/report" style="min-height:110px">Someone is hurt or something is broken</a>
+          <h1>How do I…?</h1>
           {list.map((g) => {
             const still = g.must_read ? perPerson.filter((x) => x.g.find((y) => y.id === g.id)?.state !== 'read').map((x) => first(x.p)) : [];
-            return <a class="shift" href={`/desk/guides/${g.id}`}><span><b>{g.title}</b><small class="muted">{g.category}{still.length ? ` · still to read: ${still.join(', ')}` : ''}</small></span>{g.must_read ? <Pill color={still.length ? 'red' : 'olive'}>{still.length ? 'Must read' : 'Read ✓'}</Pill> : <span>›</span>}</a>;
+            return <a class="shift" href={`/desk/guides/${g.id}`}><span><b>{g.title}</b><small class="muted">{g.category}{still.length ? ` · still to read: ${still.join(', ')}` : ''}</small></span>{g.must_read ? <Pill color={still.length ? 'red' : 'olive'}>{still.length ? 'Please read' : 'Read ✓'}</Pill> : <span>›</span>}</a>;
           })}
         </div>
       </TabletShell>
@@ -900,7 +901,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const states = await Promise.all(team.map(async (p) => ({ p, st: (await guidesFor(c.env.DB, p.id)).find((x) => x.id === id)?.state ?? 'new' })));
     const toSign = states.filter((x) => x.st !== 'read').map((x) => x.p);
     return render(c, g.title, (
-      <TabletShell title="How do I…?" right={teamLabel(c)}>
+      <TabletShell title="Help" right={teamLabel(c)}>
         <div class="tablet-main" style="max-width:800px;margin:0 auto;width:100%">
           <a class="btn-link" href="/desk/guides">‹ All guides</a>
           <h1>{g.title}</h1>

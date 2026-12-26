@@ -4,7 +4,7 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { CommitteeShell, Flash, Pill, areasFor } from '../views/ui';
+import { CommitteeShell, AddForm, Flash, Pill, areasFor } from '../views/ui';
 import { parsePrefs, OPTIONAL_EMAILS } from '../lib/email';
 import { EmailPrefsFields, prefsFromForm } from './phone';
 import { requireSignIn, requirePerm, can, permissionsOf, rowToPerson } from '../lib/auth';
@@ -117,8 +117,7 @@ people.get('/', async (c) => {
         {shown.length === 0 ? <p class="muted">Nobody matches.</p> : null}
       </section>
       {manage(c) ? (
-        <section class="box" id="add">
-          <h2>Add someone</h2>
+        <AddForm title="Add someone" id="add">
           <p class="small muted">Gives them a portal login. If they're already a member (same email), the two are linked. To add a member who doesn't need a login, use <a href="/committee/members#add">Members › Add a member</a>.</p>
           <form method="post" action="/committee/volunteers" class="stack">
             <input type="hidden" name="back" value="/committee/people" />
@@ -132,7 +131,7 @@ people.get('/', async (c) => {
             <label class="check"><input type="checkbox" name="welcome" value="1" checked />Send a welcome email with a sign-in link</label>
             <div><button class="btn btn-primary">Add</button></div>
           </form>
-        </section>
+        </AddForm>
       ) : null}
     </CommitteeShell>
   ));
@@ -240,8 +239,8 @@ people.get('/:id{[0-9]+}', async (c) => {
                   </form>
                 ) : null}
                 <div class="row">
-                  {p.active && p.email ? <form method="post" action={`/committee/volunteers/${id}/link`}><button class="btn btn-sm">Email a sign-in link</button></form> : null}
-                  {p.active ? <form method="post" action={`/committee/volunteers/${id}/remove`}><button class="btn btn-sm btn-danger">Remove access</button></form>
+                  {p.active && p.email ? <form method="post" action={`/committee/volunteers/${id}/link`}><button class="btn btn-sm" data-confirm={`Email ${p.name} a sign-in link?`} data-confirm-text={p.email ?? ''} data-confirm-yes="Yes, send it">Email a sign-in link</button></form> : null}
+                  {p.active ? <form method="post" action={`/committee/volunteers/${id}/remove`}><button class="btn btn-sm btn-danger" data-confirm={`Remove ${p.name}'s access?`} data-confirm-text={'They are signed out everywhere and their regular shifts stop. You can restore access later.'} data-confirm-yes="Yes, remove access">Remove access</button></form>
                     : <form method="post" action={`/committee/volunteers/${id}/restore`}><button class="btn btn-sm">Restore access</button></form>}
                 </div>
               </div>
@@ -259,7 +258,7 @@ people.get('/:id{[0-9]+}', async (c) => {
                   {s.induction.steps.map((st) => <li>{done.has(st.id) ? '✓ ' : ''}{st.title}{done.has(st.id) ? '' : <span class="muted"> (not done)</span>}</li>)}
                 </ul>
                 {can(c, 'committee.edit') || can(c, 'roster.manage') ? (
-                  <form method="post" action={`/committee/volunteers/${id}/signoff`}><input type="hidden" name="back" value={back} /><button class="btn btn-sm btn-olive">Sign off for solo shifts</button></form>
+                  <form method="post" action={`/committee/volunteers/${id}/signoff`}><input type="hidden" name="back" value={back} /><button class="btn btn-sm btn-olive" data-confirm={`Sign off ${p.name} for solo shifts?`} data-confirm-text={'Any induction steps not done are skipped, and they can be in the gallery alone.'} data-confirm-yes="Yes, sign off">Sign off for solo shifts</button></form>
                 ) : null}
                 <p class="small muted">Signing off skips any steps not done. Use it for experienced volunteers.</p>
               </>
@@ -423,7 +422,7 @@ people.get('/tablets', async (c) => {
       <section class="box">
         {devices.length === 0 ? <p class="muted">No tablet registered yet.</p> : devices.map((d: any) => (
           <div class="row card"><span class="grow"><b>{d.name}</b><br /><small>Registered {prettyStamp(d.registered_at, tz)} · last used {d.last_used_at ? prettyStamp(d.last_used_at, tz) : 'never'}{d.person ? ` · ${d.person} on shift` : ''}</small></span>
-            {manage(c) ? <form method="post" action={`/committee/devices/${d.id}/revoke`}><button class="btn btn-sm btn-danger">Revoke (lost or replaced)</button></form> : null}</div>
+            {manage(c) ? <form method="post" action={`/committee/devices/${d.id}/revoke`}><button class="btn btn-sm btn-danger" data-confirm={`Stop ${d.name} working?`} data-confirm-text={'It will need a new setup code before it can be used at the desk again.'} data-confirm-yes="Yes, stop it">Revoke (lost or replaced)</button></form> : null}</div>
         ))}
         {code ? <div class="notice notice-ok">Setup code: <b style="font-size:28px;letter-spacing:.2em">{code}</b><br /><small>On the tablet, open {c.env.BASE_URL}/desk/setup and enter this code. It works once, for 30 minutes.</small></div> : null}
         {manage(c) ? <form method="post" action="/committee/devices/code"><button class="btn">Set up a new tablet</button></form> : null}

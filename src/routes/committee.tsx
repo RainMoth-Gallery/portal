@@ -2,7 +2,7 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { CommitteeShell, Flash, Pill } from '../views/ui';
+import { CommitteeShell, AddForm, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, EVERYDAY_ROLES } from '../lib/auth';
 import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
 import { shiftMax, type Settings } from '../lib/defaults';
@@ -13,7 +13,7 @@ import { audit } from '../lib/audit';
 import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
-import { MessageList } from './shared';
+import { MessageList, postMessage, editMessage, deleteMessage, markDone } from './shared';
 import { ContactsList } from './contacts';
 import { personStatus, memberStatus, STATUS_LABEL, GOOD_STANDING } from '../lib/membership';
 import type { Child } from 'hono/jsx';
@@ -129,7 +129,8 @@ committee.get('/', async (c) => {
   const payouts = money_ ? await artistPayoutsDue(db) : [];
   const diffs = money_ ? (await db.prepare(`SELECT COUNT(*) AS n FROM shift_logs WHERE ended_at IS NOT NULL AND date >= ? AND (ABS(COALESCE(cash_counted_cents,0) - COALESCE(cash_expected_cents,0)) > 0 OR ABS(COALESCE(eftpos_slip_cents,0) - COALESCE(eftpos_expected_cents,0)) > 0)`).bind(addDays(now, -14)).first<{ n: number }>())?.n ?? 0 : 0;
   const wwccDue = can(c, 'registers') ? (await db.prepare(`SELECT COUNT(*) AS n FROM wwcc w JOIN people p ON p.id = w.person_id WHERE p.active = 1 AND w.reverify_by IS NOT NULL AND w.reverify_by < ?`).bind(addDays(now, 60)).first<{ n: number }>())?.n ?? 0 : 0;
-  const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + (openSlots.length ? 1 : 0);
+  const msgs = (await db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE m.audience = 'committee' AND m.deleted_at IS NULL AND m.done_at IS NULL AND m.author_id != ? AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.person_id = ?)`).bind(me(c).id, me(c).id).first<{ n: number }>())?.n ?? 0;
+  const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + (openSlots.length ? 1 : 0) + (msgs ? 1 : 0);
   const here = '/committee';
   return render(c, 'To do', (
     <CommitteeShell active="To do">
@@ -147,9 +148,10 @@ committee.get('/', async (c) => {
           {openSlots.length ? (
             <Todo urgent={openSlots.some((x) => x.date <= addDays(now, 2))} title={`${openSlots.length} shift${openSlots.length === 1 ? '' : 's'} in the next 2 weeks still need${openSlots.length === 1 ? 's' : ''} someone`}
               detail={openSlots.slice(0, 4).map((x) => `${prettyDate(x.date)} ${x.label}`).join(' · ') + (openSlots.length > 4 ? ' …' : '')}>
-              <a class="btn btn-sm" href="/roster?all=1">Fill shifts</a>
+              <a class="btn btn-sm" href="/committee/roster/open">Fill shifts</a>
             </Todo>
           ) : null}
+          {msgs ? <Todo title={`${msgs} new message${msgs === 1 ? '' : 's'} to the committee`}><a class="btn btn-sm" href="/committee/messages">Read</a></Todo> : null}
           {waitingMembers.length ? (
             <Todo title={`${waitingMembers.length} membership application${waitingMembers.length === 1 ? '' : 's'} waiting for a committee decision`} detail={waitingMembers.slice(0, 4).map((m: any) => m.name).join(', ')}>
               <a class="btn btn-sm" href="/committee/members">Record decisions</a>
@@ -158,7 +160,7 @@ committee.get('/', async (c) => {
           {pending.map((p: any) => (
             <Todo title={`${p.name} hasn't been signed off for solo shifts`} detail={`${p.steps} of ${s.induction.steps.length} induction steps done`}>
               <a class="btn btn-sm" href={`/committee/people/${p.id}`}>Open</a>
-              {edit(c) ? <form method="post" action={`/committee/volunteers/${p.id}/signoff`}><input type="hidden" name="back" value={here} /><button class="btn btn-sm btn-olive">Sign off</button></form> : null}
+              {edit(c) ? <form method="post" action={`/committee/volunteers/${p.id}/signoff`}><input type="hidden" name="back" value={here} /><button class="btn btn-sm btn-olive" data-confirm={`Sign off ${p.name} for solo shifts?`} data-confirm-text={`${p.steps} of ${s.induction.steps.length} induction steps are done. The rest will be skipped, and they can be in the gallery alone.`} data-confirm-yes="Yes, sign off">Sign off</button></form> : null}
             </Todo>
           ))}
           {apps ? <Todo title={`${apps} new artist application${apps === 1 ? '' : 's'}`}><a class="btn btn-sm" href="/committee/applications">Review</a></Todo> : null}
@@ -172,18 +174,53 @@ committee.get('/', async (c) => {
           {wwccDue ? <Todo title={`${wwccDue} Working With Children Check${wwccDue === 1 ? '' : 's'} due within 60 days`}><a class="btn btn-sm" href="/committee/registers">Open registers</a></Todo> : null}
         </div>
       </section>
-      <section class="box">
-        <div class="row" style="justify-content:space-between"><h2>Roster</h2><span class="small muted">Red = still needs someone. Scroll sideways for later weeks.</span></div>
-        <RosterStrip c={c} />
-        <div class="row"><a class="btn btn-sm" href="/roster?all=1">Fill or change shifts</a><a class="btn btn-sm" href="/committee/roster/closures">Close a day</a></div>
-      </section>
-      <section class="box"><h2>Messages to the committee</h2><MessageList c={c} tab="committee" base="/messages" compact authorId={me(c).id} /></section>
+      <p><a href="/committee/messages">All messages to the committee</a></p>
     </CommitteeShell>
   ));
 });
 committee.get('/operations', (c) => c.redirect('/committee'));
 
+// ---------- Messages to the committee ----------
+committee.get('/messages', async (c) => render(c, 'Messages', (
+  <CommitteeShell active="To do">
+    <h1>Messages to the committee</h1>
+    <Flash msg={msg(c)} />
+    <div style="max-width:720px"><MessageList c={c} tab={c.req.query('tab') === 'shift' ? 'shift' : 'committee'} base="/committee/messages" compact authorId={me(c).id} /></div>
+  </CommitteeShell>
+)));
+committee.post('/messages', async (c) => postMessage(c, me(c).id, '/committee/messages'));
+committee.post('/messages/:id/edit', async (c) => editMessage(c, me(c).id, '/committee/messages'));
+committee.post('/messages/:id/delete', async (c) => deleteMessage(c, me(c).id, '/committee/messages'));
+committee.post('/messages/:id/done', async (c) => markDone(c, me(c).id, '/committee/messages'));
+
 // ---------- Roster ----------
+/** Shifts with nobody (or not enough people) on. Each opens the page where the committee puts someone on. */
+committee.get('/roster/open', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const now = today(s.gallery.timezone);
+  await materialiseRegulars(db, s);
+  const weeks = c.req.query('weeks') === '8' ? 8 : 2;
+  const days = await buildRoster(db, s, now, addDays(now, weeks * 7 - 1));
+  const open = days.flatMap((d) => d.slots.map((x) => ({ ...x, date: d.date }))).filter((x) => x.open > 0 && !x.past);
+  return render(c, 'Shifts that need someone', (
+    <CommitteeShell active="Roster" tab="Calendar">
+      <p><a href="/committee/roster">‹ Roster</a></p>
+      <h1>Shifts that need someone</h1>
+      <Flash msg={msg(c)} />
+      <p class="muted">The next {weeks} weeks. {edit(c) ? 'Choose a shift, then choose who to put on it.' : ''}</p>
+      <div class="todo-group">
+        {open.length === 0 ? <p>Every shift is covered.</p> : open.map((x) => (
+          <Todo title={prettyDate(x.date, true)} detail={`${prettyTime(x.start)} to ${prettyTime(x.end)}${x.people.length ? ` · ${x.people.map((p) => p.name).join(', ')} is on, ${x.open} more needed` : ''}`}>
+            {edit(c) ? <a class="btn btn-sm" href={shiftUrl(x.date, x.slot)}>Put someone on</a> : null}
+          </Todo>
+        ))}
+      </div>
+      {weeks === 2 ? <div><a class="btn" href="/committee/roster/open?weeks=8">Show 8 weeks</a></div> : null}
+    </CommitteeShell>
+  ));
+});
+
 committee.get('/roster', async (c) => {
   const s = c.get('settings');
   const alerts = await shiftAlerts(c.env.DB, today(s.gallery.timezone));
@@ -206,7 +243,7 @@ committee.get('/roster', async (c) => {
         <div class="row" style="justify-content:space-between"><h2>Next 6 weeks</h2><span class="small muted">Red = still needs someone. Black = nobody came.{edit(c) ? ' Click a shift to change who is on it.' : ''}</span></div>
         <RosterStrip c={c} />
         <div class="row">
-          <a class="btn btn-primary btn-sm" href="/roster?all=1">Fill or change shifts</a>
+          <a class="btn btn-primary btn-sm" href="/committee/roster/open">Shifts that need someone</a>
           <a class="btn btn-sm" href="/committee/roster/closures">Close a day</a>
           <a class="btn btn-sm" href="/committee/settings/hours">Opening hours and shifts</a>
           <a class="btn btn-sm" href="/committee/settings/roster">Roster rules</a>
@@ -230,7 +267,7 @@ async function tellPerson(c: C, to: { name: string; email: string | null }, on: 
   const when = shiftText(s, date, slot);
   const first = to.name.split(' ')[0];
   if (on) {
-    await sendEmail(c.env, s, to.email, `You're on the roster: ${when}`, `Hi ${first},\n\nThe committee has put you on the roster for ${when}.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts\n\nIf you can't make it, ask for a swap in the portal or reply to this email.`);
+    await sendEmail(c.env, s, to.email, `You're on the roster: ${when}`, `Hi ${first},\n\nThe committee has put you on the roster for ${when}.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts\n\nIf you can't make it, tap “I can't make it” in the portal or reply to this email.`);
   } else {
     await sendEmail(c.env, s, to.email, `You're off the roster: ${when}`, `Hi ${first},\n\nThe committee has taken you off the roster for ${when}. You don't need to come in for that shift.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts`);
   }
@@ -283,10 +320,10 @@ committee.get('/roster/shift', async (c) => {
                   <form method="post" action={`/committee/roster/signup/${p.id}/replace`} class="row">
                     <select name="person_id" aria-label={`Swap ${p.name} for`} required><option value="">Swap for…</option>{vols.map(opt)}</select>
                     <input type="hidden" name="tell" value="1" />
-                    <button class="btn btn-sm">Swap</button>
+                    <button class="btn btn-sm" data-confirm={`Swap ${p.name} for the person you chose?`} data-confirm-text={'Both people will be emailed.'} data-confirm-yes="Yes, swap">Swap</button>
                   </form>
                 ) : null}
-                <form method="post" action={`/committee/roster/signup/${p.id}/remove`}><input type="hidden" name="tell" value="1" /><button class="btn btn-sm btn-danger">Take off</button></form>
+                <form method="post" action={`/committee/roster/signup/${p.id}/remove`}><input type="hidden" name="tell" value="1" /><button class="btn btn-sm btn-danger" data-confirm={`Take ${p.name} off this shift?`} data-confirm-text={p.email ? 'They will be emailed.' : 'They have no email, so please tell them yourself.'} data-confirm-yes="Yes, take off">Take off</button></form>
               </div>
             )}
           </div>
@@ -401,7 +438,7 @@ committee.get('/roster/one-off', async (c) => {
               </span>
               {edit(c) ? <a class="btn btn-sm" href={shiftUrl(x.date, `x${x.id}`)}>People</a> : null}
               {edit(c) ? (
-                <form method="post" action={`/committee/roster/one-off/${x.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form>
+                <form method="post" action={`/committee/roster/one-off/${x.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={`Remove ${x.label}?`} data-confirm-text={'Anyone already on it comes off and is emailed.'} data-confirm-yes="Yes, remove it">Remove</button></form>
               ) : null}
             </div>
           );
@@ -500,7 +537,7 @@ committee.get('/roster/whats-on', async (c) => {
         {notes.length === 0 ? <p class="muted">No notes yet.</p> : notes.map((n) => (
           <div class="row card">
             <span class="grow"><b>{n.text}</b><br /><small>{when(n.date_from, n.date_to)}</small></span>
-            {edit(c) ? <form method="post" action={`/committee/roster/whats-on/${n.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form> : null}
+            {edit(c) ? <form method="post" action={`/committee/roster/whats-on/${n.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={'Remove this note?'} data-confirm-text={n.text} data-confirm-yes="Yes, remove it">Remove</button></form> : null}
           </div>
         ))}
         {ws.length ? (
@@ -569,7 +606,7 @@ committee.get('/roster/closures', async (c) => {
         <section class="box">
           <h2>Close today</h2>
           <form method="post" action="/committee/closures" class="row"><input type="hidden" name="from" value={now} /><input type="hidden" name="to" value={now} /><input type="hidden" name="notify" value="1" /><input type="hidden" name="banner" value="1" />
-            <label class="field grow">Reason<input name="reason" placeholder="e.g. extreme heat" required /></label><button class="btn btn-danger" style="align-self:end">Close today</button></form>
+            <label class="field grow">Reason<input name="reason" placeholder="e.g. extreme heat" required /></label><button class="btn btn-danger" style="align-self:end" data-confirm={'Close the gallery today?'} data-confirm-text={'Everyone rostered today is emailed and a banner goes on the website.'} data-confirm-yes="Yes, close today">Close today</button></form>
           <p class="small muted">Emails anyone rostered today and puts a banner on the website.</p>
         </section>
       ) : null}
@@ -577,7 +614,7 @@ committee.get('/roster/closures', async (c) => {
         <h2>Coming up</h2>
         {closures.length === 0 ? <p class="muted">No closures booked.</p> : closures.map((x: any) => (
           <div class="row card"><span class="grow"><b>{x.reason}</b><br /><small>{prettyDate(x.date_from, true)}{x.date_to !== x.date_from ? ` – ${prettyDate(x.date_to, true)}` : ''}{x.show_banner ? ' · banner on website' : ''}</small></span>
-            {edit(c) ? <form method="post" action={`/committee/closures/${x.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form> : null}</div>
+            {edit(c) ? <form method="post" action={`/committee/closures/${x.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={'Remove this closure?'} data-confirm-text={`${x.reason}. The gallery will show as open again on those days.`} data-confirm-yes="Yes, remove it">Remove</button></form> : null}</div>
         ))}
       </section>
       {edit(c) ? (
@@ -591,7 +628,7 @@ committee.get('/roster/closures', async (c) => {
             </div>
             <label class="check"><input type="checkbox" name="banner" value="1" checked />Show a banner on the website</label>
             <label class="check"><input type="checkbox" name="notify" value="1" checked />Email rostered volunteers</label>
-            <div><button class="btn btn-primary">Add closure</button></div>
+            <div><button class="btn btn-primary" data-confirm={'Close the gallery on these days?'} data-confirm-text={'If the boxes are ticked, rostered volunteers are emailed and a banner goes on the website.'} data-confirm-yes="Yes, close it">Add closure</button></div>
           </form>
         </section>
       ) : null}
@@ -628,7 +665,7 @@ committee.get('/money', async (c) => {
           {payouts.length === 0 ? <p class="muted">Nothing owed.</p> : payouts.map((p: any) => (
             <div class="row card"><span class="grow"><b>{p.name}</b>: {money(Math.round(p.owed))} <small class="muted">(sales {money(p.gross)})</small><br /><small>{p.items}</small><br /><small>{p.last4 ? `Bank account ending ${p.last4}${p.verified ? ' · checked' : ' · NOT checked yet'}` : 'No bank details yet. Ask the artist to add them in their portal'}</small></span>
               {p.last4 && !p.verified && can(c, 'bank.details') ? <form method="post" action={`/committee/bank/${p.artist_id}/verify`}><button class="btn btn-sm">I've confirmed these with the artist</button></form> : null}
-              {can(c, 'money.edit') ? <form method="post" action={`/committee/payouts/${p.artist_id}`}><input type="hidden" name="lines" value={p.line_ids} /><input type="hidden" name="amount" value={Math.round(p.owed)} /><button class="btn btn-sm btn-olive">Mark paid and email artist</button></form> : null}</div>
+              {can(c, 'money.edit') ? <form method="post" action={`/committee/payouts/${p.artist_id}`}><input type="hidden" name="lines" value={p.line_ids} /><input type="hidden" name="amount" value={Math.round(p.owed)} /><button class="btn btn-sm btn-olive" data-confirm={`Have you paid ${p.name} ${money(Math.round(p.owed))}?`} data-confirm-text={`This records the payment and emails ${p.name.split(' ')[0]} to say it has been sent. It does not move any money.`} data-confirm-yes="Yes, it is paid">Mark paid and email artist</button></form> : null}</div>
           ))}
         </section>
         <section class="box" id="differences">
@@ -727,6 +764,9 @@ committee.post('/payouts/:artist', requirePerm('money.edit'), async (c) => {
   const ids = (f.lines ?? '').split(',').map(Number).filter(Boolean);
   const amount = Number(f.amount) || 0;
   const artistId = Number(c.req.param('artist'));
+  // Pressed twice, or already done by someone else: don't record or email it again.
+  const done = await c.env.DB.prepare(`SELECT 1 FROM payouts p, json_each(p.sale_line_ids) j WHERE j.value IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(JSON.stringify(ids)).first();
+  if (!ids.length || done) return c.redirect(withMsg('/committee/money', 'That payment has already been recorded.'));
   await c.env.DB.prepare(`INSERT INTO payouts (artist_id, amount_cents, sale_line_ids, paid_at, paid_by) VALUES (?, ?, ?, datetime('now'), ?)`).bind(artistId, amount, JSON.stringify(ids), me(c).id).run();
   const a = await c.env.DB.prepare('SELECT name, email FROM people WHERE id = ?').bind(artistId).first<any>();
   const items = (await c.env.DB.prepare(`SELECT description FROM sale_lines WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<{ description: string }>()).results ?? [];
@@ -918,12 +958,12 @@ committee.get('/applications', requirePerm('applications'), async (c) => {
             <button class="btn btn-sm">Save</button>
           </form>
         ))}
-        <form method="post" action="/committee/calls" class="grid3" style="align-items:end">
+        <AddForm title="Add a call"><form method="post" action="/committee/calls" class="grid3" style="align-items:end">
           <label class="field">New call title<input name="title" required placeholder="e.g. Summer Members Show" /></label>
           <label class="field">Closes on (blank = always open)<input type="date" name="closes_on" /></label>
           <label class="field">Summary<input name="summary" /></label>
           <button class="btn btn-primary">Add call</button>
-        </form>
+        </form></AddForm>
       </section>
       <div class="cols">
         <section class="box">
@@ -943,8 +983,8 @@ committee.get('/applications', requirePerm('applications'), async (c) => {
               <label class="field">Committee notes (not sent)<textarea name="notes">{sel.committee_notes ?? ''}</textarea></label>
               <div class="row">
                 <button class="btn" name="status" value="shortlisted">Shortlist</button>
-                <button class="btn btn-olive" name="status" value="accepted">Accept and email</button>
-                <button class="btn btn-danger" name="status" value="declined">Decline and email</button>
+                <button class="btn btn-olive" name="status" value="accepted" data-confirm={`Accept ${sel.name}?`} data-confirm-text={'They will be emailed and given an artist login.'} data-confirm-yes="Yes, accept">Accept and email</button>
+                <button class="btn btn-danger" name="status" value="declined" data-confirm={`Decline ${sel.name}?`} data-confirm-text={'They will be emailed.'} data-confirm-yes="Yes, decline">Decline and email</button>
                 <button class="btn-link" name="status" value={sel.status}>Save notes only</button>
               </div>
             </form>
@@ -1007,11 +1047,13 @@ committee.get('/registers', requirePerm('registers'), async (c) => {
   const keys = (await db.prepare('SELECT k.*, p.name FROM keys_register k LEFT JOIN people p ON p.id = k.holder_id ORDER BY k.label').all<any>()).results ?? [];
   const people = (await db.prepare(`SELECT id, name FROM people WHERE active = 1 ORDER BY name`).all<any>()).results ?? [];
   const concerns = can(c, 'child_safety.view') ? (await db.prepare('SELECT x.*, p.name FROM child_safety_concerns x LEFT JOIN people p ON p.id = x.recorded_by ORDER BY created_at DESC').all<any>()).results ?? [] : null;
+  const show = ['keys', 'child-safety'].includes(c.req.query('show') ?? '') ? c.req.query('show')! : 'checks';
   return render(c, 'Registers', (
     <CommitteeShell active="Records" tab="Registers">
       <h1>Registers</h1>
       <Flash msg={msg(c)} />
-      <section class="box">
+      <nav class="filters" aria-label="Show">{[['checks', "Working With Children Checks"], ['keys', 'Keys'], ['child-safety', 'Child safety concerns']].map(([k, l]) => <a href={`/committee/registers?show=${k}`} aria-current={show === k ? 'page' : undefined}>{l}</a>)}</nav>
+      {show === 'checks' ? <section class="box">
         <h2>Working With Children Checks</h2>
         <div class="scroll-x"><table class="data"><thead><tr><th>Name</th><th>Check number</th><th>Verified</th><th>Re-verify by</th><th></th></tr></thead><tbody>
           {wwcc.map((w: any) => (
@@ -1029,8 +1071,8 @@ committee.get('/registers', requirePerm('registers'), async (c) => {
             </tr>
           ))}
         </tbody></table></div>
-      </section>
-      <section class="box">
+      </section> : null}
+      {show === 'keys' ? <section class="box">
         <h2>Keys</h2>
         <table class="data"><thead><tr><th>Key</th><th>Opens</th><th>Holder</th><th>Status</th><th></th></tr></thead><tbody>
           {keys.map((k: any) => (
@@ -1038,18 +1080,18 @@ committee.get('/registers', requirePerm('registers'), async (c) => {
               <td><form method="post" action={`/committee/keys/${k.id}`} class="row" style="gap:6px">
                 <select name="holder" aria-label="Who has this key" style="max-width:180px"><option value="">In the safe</option>{people.map((p: any) => <option value={p.id} selected={p.id === k.holder_id}>{p.name}</option>)}</select>
                 <label class="check"><input type="checkbox" name="signed" value="1" checked={!!k.signed} />Signed</label>
-                <button class="btn btn-sm" name="action" value="save">Save</button><button class="btn btn-sm btn-danger" name="action" value="lost">Lost</button>
+                <button class="btn btn-sm" name="action" value="save">Save</button><button class="btn btn-sm btn-danger" name="action" value="lost" data-confirm={`Mark key ${k.label} as lost?`} data-confirm-text={`Opens: ${k.opens}`} data-confirm-yes="Yes, it is lost">Lost</button>
               </form></td></tr>
           ))}
         </tbody></table>
-        <form method="post" action="/committee/keys" class="row" style="align-items:end"><label class="field">Label<input name="label" required placeholder="K-05" /></label><label class="field grow">Opens<input name="opens" required placeholder="Front door" /></label><button class="btn">Add key</button></form>
-      </section>
-      <section class="box">
+        <AddForm title="Add a key"><form method="post" action="/committee/keys" class="row" style="align-items:end"><label class="field">Label<input name="label" required placeholder="K-05" /></label><label class="field grow">Opens<input name="opens" required placeholder="Front door" /></label><button class="btn btn-primary">Add key</button></form></AddForm>
+      </section> : null}
+      {show === 'child-safety' ? <section class="box">
         <h2>Child safety concerns</h2>
         <p class="small muted">Anyone on the committee can record a concern. Only the Child Safe Officer and president can read them.</p>
-        <form method="post" action="/committee/concerns" class="stack"><label class="field">Record a concern<textarea name="body" required /></label><button class="btn btn-danger">Record securely</button></form>
+        <form method="post" action="/committee/concerns" class="stack"><label class="field">Record a concern<textarea name="body" required /></label><button class="btn btn-primary">Record securely</button></form>
         {concerns ? concerns.map((x: any) => <div class="card"><small class="muted">{prettyStamp(x.created_at, s.gallery.timezone)} · {x.name ?? 'Unknown'}</small><p style="white-space:pre-line">{x.body}</p></div>) : <p class="small">You can record, but not read, concerns.</p>}
-      </section>
+      </section> : null}
     </CommitteeShell>
   ));
 });

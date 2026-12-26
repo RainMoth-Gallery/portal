@@ -78,23 +78,22 @@ function codePage(c: Context<AppEnv>, email: string, next: string, error?: strin
       <div class="stack-lg" style="padding-top:20px">
         <div class="center stack">
           <h1>Check your email</h1>
-          <p>If <b>{email}</b> is set up in the portal, we've emailed you a 6-digit code.</p>
+          <p>Look for an email from <b>{s.emails.from_name}</b>. Check Junk too.</p>
         </div>
         <Flash msg={error ?? null} kind="warn" />
         <form method="post" action="/sign-in/code" class="stack">
           <input type="hidden" name="email" value={email} />
           <input type="hidden" name="next" value={next} />
-          <label class="field">Sign-in code
+          <label class="field">6-number code
             <input name="code" id="code" inputmode="numeric" pattern="[0-9 ]*" maxlength={7} autocomplete="one-time-code" required autofocus style="font-size:28px;letter-spacing:6px;text-align:center" />
           </label>
           <button class="btn btn-primary btn-big">Sign in</button>
         </form>
-        <p class="small muted">The email is from <b>{from}</b>. The code is also in its subject line, so you may see it in the notification without opening the email. You can tap the link in the email instead. The code works for 15 minutes.</p>
         <div class="box stack help-box">
-          <p><b>Not in your inbox?</b> Look in your <b>Junk</b> or <b>Spam</b> folder and search for <b>Rain Moth</b>.</p>
           <details>
-            <summary>More help finding the email</summary>
-            <ol class="stack small">
+            <summary>It hasn't come</summary>
+            <p>If <b>{email}</b> is set up in the portal, a 6-number code was sent there from <b>{from}</b>. It works for 15 minutes. You can also tap the link in that email.</p>
+            <ol class="stack">
               <li>Wait a minute. It can take a little while to arrive.</li>
               <li>Open your <b>Junk</b> or <b>Spam</b> folder and search for <b>Rain Moth</b>. Gmail users: also check the <b>Promotions</b> and <b>Updates</b> tabs.</li>
               <li>Found it there? Mark it <b>Not junk</b> (Outlook, Hotmail) or <b>Not spam</b> (Gmail), then add <b>{s.emails.from_address}</b> to your contacts. Your shift reminders and swap requests will then go to your inbox.</li>
@@ -273,31 +272,6 @@ auth.post('/desk/setup', async (c) => {
   setDeviceCookie(c, key);
   return c.redirect('/desk');
 });
-
-// ---- Onboarding tips ----
-auth.post('/tips/:id', async (c) => {
-  const f = await form(c);
-  const id = c.req.param('id');
-  const who = c.get('person') ?? c.get('deskPerson');
-  if (f.mode === 'never' && who) {
-    const hidden = new Set(who.tips_hidden);
-    hidden.add(id);
-    await c.env.DB.prepare('UPDATE people SET tips_hidden = ? WHERE id = ?').bind(JSON.stringify([...hidden]), who.id).run();
-  } else {
-    const later = new Set((getCookie(c, 'rm_tips_later') ?? '').split(',').filter(Boolean));
-    later.add(id);
-    setCookie(c, 'rm_tips_later', [...later].join(','), { path: '/', httpOnly: true, sameSite: 'Lax' }); // browser-session cookie
-  }
-  const back = c.req.query('back') ?? f.back;
-  return c.redirect(back?.startsWith('/') && !back.startsWith('//') ? back : '/');
-});
-
-/** Should a tip be hidden for this person/browser? */
-export function tipHidden(c: import('hono').Context<AppEnv>, id: string): boolean {
-  const who = c.get('person') ?? c.get('deskPerson');
-  if (who?.tips_hidden.includes(id)) return true;
-  return (getCookie(c, 'rm_tips_later') ?? '').split(',').includes(id);
-}
 
 // ---- "Stop these emails" link at the bottom of optional emails (no sign-in needed) ----
 // The link opens a page with a button, so email scanners can't turn emails off by opening it.

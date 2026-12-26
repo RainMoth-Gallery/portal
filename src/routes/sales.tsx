@@ -11,8 +11,6 @@ import { addCash } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { nextNumber } from '../lib/numbers';
 import { today, addDays } from '../lib/time';
-import { tipHidden } from './auth';
-import { Tip } from '../views/ui';
 import { type MemberRow, memberStatus, quote, STATUS_LABEL, recordPayment, getMember, GOOD_STANDING } from '../lib/membership';
 import { createMember } from './members';
 import { prettyDate, prettyTime } from '../lib/time';
@@ -584,7 +582,7 @@ sales.get('/cash', async (c) => {
         <h2>How much did they give you?</h2>
         {given != null ? <div class="notice notice-warn">That's less than {money(due)}.</div> : null}
         <div class="tender-row">
-          {likelyTendered(due).map((v) => <a class="btn btn-big" href={`/desk/sales/cash?given=${(v / 100).toFixed(2)}`}>{money(v)}</a>)}
+          {likelyTendered(due).map((v) => <a class="btn btn-big" href={`/desk/sales/cash?given=${(v / 100).toFixed(2)}`}>{v === due ? <span><small style="display:block">Exact money</small>{money(v)}</span> : money(v)}</a>)}
         </div>
         <form method="get" class="row other-given"><span class="grow"><MoneyInput name="given" label="Other amount" required /></span><button class="btn btn-primary" style="align-self:end">Next</button></form>
         <a class="btn-link center" href="/desk/sales">Back to the sale</a>

@@ -39,6 +39,12 @@ export const AreaSwitch: FC<{ current: Area }> = ({ current }) => {
   );
 };
 
+/**
+ * "Are you sure?" for committee buttons. Put data-confirm (the question) on the submit button, with
+ * data-confirm-text (what will happen) and data-confirm-yes (the yes button). Nothing is sent until yes.
+ */
+const CONFIRM_SCRIPT = `<script>(function(){document.addEventListener('submit',function(e){var b=e.submitter,f=e.target;if(!b||!b.dataset.confirm||!window.HTMLDialogElement)return;if(f.dataset.sure){delete f.dataset.sure;return}e.preventDefault();var d=document.createElement('dialog');d.className='confirm';d.setAttribute('aria-labelledby','confirm-title');var h=document.createElement('h2');h.id='confirm-title';h.textContent=b.dataset.confirm;d.appendChild(h);if(b.dataset.confirmText){var p=document.createElement('p');p.textContent=b.dataset.confirmText;d.appendChild(p)}var r=document.createElement('div');r.className='stack';var y=document.createElement('button'),n=document.createElement('button');y.type=n.type='button';y.className='btn btn-big '+(b.classList.contains('btn-danger')?'btn-danger-solid':'btn-primary');y.textContent=b.dataset.confirmYes||'Yes';n.className='btn btn-big';n.textContent='No, go back';y.onclick=function(){y.disabled=true;d.close();f.dataset.sure='1';f.requestSubmit(b)};n.onclick=function(){d.close()};d.onclose=function(){d.remove()};r.appendChild(y);r.appendChild(n);d.appendChild(r);document.body.appendChild(d);d.showModal();n.focus()})})();</script>`;
+
 export const Layout: FC<{ title: string; access?: AccessInfo | null; children?: Child }> = ({ title, access, children }) => (
   <>
     {raw('<!doctype html>')}
@@ -57,6 +63,7 @@ export const Layout: FC<{ title: string; access?: AccessInfo | null; children?: 
       </head>
       <body>
         {children}
+        {raw(CONFIRM_SCRIPT)}
         {access ? <AccessNote {...access} /> : null}
       </body>
     </html>
@@ -84,7 +91,7 @@ export const Flash: FC<{ msg?: string | null; kind?: 'ok' | 'warn' | 'info' }> =
 export const PhoneShell: FC<{ label: string; back?: string; footer?: Child; area?: Area; children?: Child }> = ({ label, back, footer, area, children }) => (
   <div class="phone">
     <header class="phone-header">
-      {back ? <a class="back" href={back} aria-label="Back">‹</a> : <img src="/logo.jpg" alt="Rain Moth Gallery" style="width:44px;height:44px;object-fit:contain" />}
+      {back ? <a class="back" href={back}><span aria-hidden="true">‹</span> {back === '/' || back === '/artist' ? 'Home' : 'Back'}</a> : <img src="/logo.jpg" alt="Rain Moth Gallery" style="width:44px;height:44px;object-fit:contain" />}
       <span class="eyebrow">{label}</span>
     </header>
     {area ? <AreaSwitch current={area} /> : null}
@@ -155,15 +162,43 @@ const COMMITTEE_TABS: Partial<Record<CommitteeSection, [string, string][]>> = {
   'Artists and stock': [['Stock', '/committee/stock'], ['Applications', '/committee/applications'], ['Shop items', '/committee/settings/shop']],
   Records: [['Maintenance and incidents', '/committee/records'], ['Reports', '/committee/reports'], ['Registers', '/committee/registers'], ['Register of members', '/committee/members/register'], ['Change history', '/committee/settings/history']],
 };
+/** Who a menu item or tab is for. Anything not listed is for everyone on the committee. */
+const NAV_NEEDS: Record<string, string[]> = {
+  'Artists and stock': ['stock.manage', 'applications'],
+  Money: ['money.view'],
+  Records: ['committee.edit', 'reports.manage', 'registers', 'incidents.view', 'child_safety.view'],
+  Settings: ['settings.edit', 'roles.edit', 'money.edit'],
+  Applications: ['applications'],
+  Registers: ['registers'],
+  Tablets: ['people.manage'],
+};
+function allowedNav(name: string): boolean {
+  const need = NAV_NEEDS[name];
+  if (!need) return true;
+  try {
+    const c = getContext<AppEnv>();
+    const mine = permissionsOf(c.get('person'), c.get('settings'));
+    return need.some((p) => mine.has(p));
+  } catch {
+    return true;
+  }
+}
+
+/** A form that stays closed until someone presses its button (for example "Add a member"). */
+export const AddForm: FC<{ title: string; id?: string; open?: boolean; children?: Child }> = ({ title, id, open, children }) => (
+  <details class="add-form" id={id} open={open}><summary class="btn">{title}</summary><div class="stack">{children}</div></details>
+);
+
 export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; children?: Child }> = ({ active, tab, children }) => {
-  const tabs = COMMITTEE_TABS[active];
+  const tabs = COMMITTEE_TABS[active]?.filter(([n]) => allowedNav(n));
   return (
     <>
       <header class="site-header">
         <div class="inner">
           <a href="/committee" class="row" style="text-decoration:none"><img src="/logo.jpg" alt="Rain Moth Gallery" style="width:48px;height:48px;object-fit:contain" /><span class="eyebrow">Committee</span></a>
-          <nav aria-label="Committee sections">
-            {COMMITTEE_NAV.map(([n, h]) => <a href={h} aria-current={n === active ? 'page' : undefined}>{n}</a>)}
+          <button type="button" class="btn btn-sm menu-button" aria-expanded="false" aria-controls="committee-menu" onclick="var o=this.getAttribute('aria-expanded')!=='true';this.setAttribute('aria-expanded',o);document.getElementById('committee-menu').classList.toggle('open',o)">Menu</button>
+          <nav aria-label="Committee sections" id="committee-menu">
+            {COMMITTEE_NAV.filter(([n]) => n === active || allowedNav(n)).map(([n, h]) => <a href={h} aria-current={n === active ? 'page' : undefined}>{n}</a>)}
           </nav>
           <OtherAreas />
         </div>
@@ -179,6 +214,7 @@ export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; childr
         </div>
       </header>
       <main class="page">{children}</main>
+      {raw(`<script>(function(){function o(){var d=location.hash&&document.getElementById(location.hash.slice(1));if(d&&d.tagName==='DETAILS')d.open=true}addEventListener('hashchange',o);o()})();</script>`)}
     </>
   );
 };
@@ -190,29 +226,6 @@ const OtherAreas: FC = () => {
 };
 
 export const Pill: FC<{ color: 'red' | 'olive' | 'mustard' | 'cream' | 'grey' | 'dark'; children?: Child }> = ({ color, children }) => <span class={`pill pill-${color}`}>{children}</span>;
-
-/**
- * Onboarding tip. "Got it" hides it for this visit; "Don't show again" saves it to the volunteer.
- * The buttons carry their own destination, so a tip can sit inside another form (pass nested).
- */
-export const Tip: FC<{ id: string; title: string; text: string; hidden: boolean; back: string; nested?: boolean }> = ({ id, title, text, hidden, back, nested }) => {
-  if (hidden) return null;
-  const action = `/tips/${id}?back=${encodeURIComponent(back)}`;
-  const body = (
-    <>
-      <span class="tag">Tip</span>
-      <b>{title}</b>
-      <p>{text}</p>
-      <div class="row">
-        <button class="later" name="mode" value="later" formaction={action} formmethod="post" formnovalidate>Got it</button>
-        <button class="never" name="mode" value="never" formaction={action} formmethod="post" formnovalidate>Don't show again</button>
-      </div>
-    </>
-  );
-  return nested
-    ? <div class="tip no-print" role="note">{body}</div>
-    : <form method="post" action={action} class="tip no-print" role="note">{body}</form>;
-};
 
 export const Choices: FC<{ name: string; options: string[]; cols: number; selected?: string | null; required?: boolean }> = ({ name, options, cols, selected, required }) => (
   <div class="choices" style={`grid-template-columns:repeat(${cols},minmax(0,1fr))`}>

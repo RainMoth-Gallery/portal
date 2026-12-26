@@ -9,7 +9,7 @@ import { saveSetting } from '../lib/settings';
 import { DEFAULTS, shiftMax, type Settings, type ShiftDef } from '../lib/defaults';
 import { toCents, money } from '../lib/money';
 import { formatCode, nextNumber } from '../lib/numbers';
-import { prettyDate, prettyStamp, today } from '../lib/time';
+import { prettyDate, prettyTime, prettyStamp, today } from '../lib/time';
 import { audit } from '../lib/audit';
 import { googleConfigured, mirrorToSheets, listGuideDocs, folderIdFrom, driveRoot } from '../lib/google';
 import { textToHtml } from '../lib/sanitize';
@@ -93,7 +93,7 @@ const Shell = ({ c, section, title, intro, children, save = true }: { c: C; sect
           {GROUPS.map(([g, keys]) => (
             <>
               <p class="group">{g}</p>
-              {keys.map((k) => (k === 'money' && !can(c, 'money.view') ? null : <a href={`/committee/settings/${k}`} aria-current={k === section ? 'page' : undefined}>{name(k)}</a>))}
+              {keys.map((k) => ((k === 'money' && !can(c, 'money.view')) || (k === 'roles' && k !== section && !c.get('rolesEditable')) ? null : <a href={`/committee/settings/${k}`} aria-current={k === section ? 'page' : undefined}>{name(k)}</a>))}
             </>
           ))}
         </nav>
@@ -122,7 +122,7 @@ settingsRoutes.get('/:section', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
   const section = c.req.param('section');
-  if (section === 'roles') c.set('rolesEditable', await canEditRoles(c));
+  c.set('rolesEditable', await canEditRoles(c)); // also decides whether the menu shows Roles and permissions
   const tz = s.gallery.timezone;
   switch (section) {
     case 'gallery':
@@ -142,12 +142,15 @@ settingsRoutes.get('/:section', async (c) => {
       ));
     case 'hours':
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Opening hours and shifts" intro="The roster, the tablet and rainmoth.org's opening hours all come from here. Leave a shift row blank to remove it. Volunteers needed is how many people make the shift covered. Most allowed lets extra people join, for example a couple who like to do a shift together. Extra places never show as gaps or trigger empty-shift emails.">
+        <Shell c={c} section={section} title="Opening hours and shifts" intro="The roster, the tablet and the website all use these hours. Press a day to change it, then Save changes at the bottom.">
           {s.hours.map((d, di) => {
             const rows: (ShiftDef | null)[] = [...d.shifts, null, null].slice(0, Math.max(d.shifts.length + 1, 2));
             return (
-              <div class="card stack">
+              <details class="card day-row">
+                <summary><span><b>{DAY_NAMES[di]}</b> {d.open && d.shifts.length ? d.shifts.map((x) => `${prettyTime(x.start)} to ${prettyTime(x.end)}`).join(', ') : 'Closed'}</span><span class="change">Change</span></summary>
+                <div class="stack">
                 <label class="check"><input type="checkbox" name={`d${di}_open`} value="1" checked={d.open} /><b>{DAY_NAMES[di]}</b> open</label>
+                <p class="hint">Volunteers needed is how many make the shift covered. Most allowed lets extra people join, such as a couple sharing. Clear a row to remove that shift.</p>
                 <div class="scroll-x"><table class="data"><thead><tr><th>Shift name</th><th>Starts</th><th>Ends</th><th>Volunteers needed</th><th>Most allowed</th></tr></thead><tbody>
                   {rows.map((sh, si) => (
                     <tr>
@@ -159,7 +162,8 @@ settingsRoutes.get('/:section', async (c) => {
                     </tr>
                   ))}
                 </tbody></table></div>
-              </div>
+                </div>
+              </details>
             );
           })}
         </Shell>
@@ -341,7 +345,7 @@ settingsRoutes.get('/:section', async (c) => {
               <TA label="Text" name="body_text" value={g?.body_text ?? ''} rows={10} hint="Blank line = new paragraph. Start a line with “- ” for a bullet, “1. ” for a numbered step, “# ” for a heading." />
               <CB label="Must read: every volunteer has to confirm they've read it" name="must_read" checked={!!g?.must_read} />
               {g ? <><CB label="This is an important change. Ask everyone to read it again" name="reread" checked={false} /><F label="What's changed (shown at the top)" name="changes_note" value="" /></> : null}
-              <div class="row"><button class="btn btn-primary">{g ? 'Save guide' : 'Add guide'}</button>{g ? <button class="btn btn-danger" name="delete" value="1">Delete guide</button> : null}</div>
+              <div class="row"><button class="btn btn-primary">{g ? 'Save guide' : 'Add guide'}</button>{g ? <button class="btn btn-danger" name="delete" value="1" data-confirm={`Delete ${g.title}?`} data-confirm-text={'Volunteers will no longer see it.'} data-confirm-yes="Yes, delete it">Delete guide</button> : null}</div>
             </form>
           ) : null}
           <form method="post" action="/committee/settings/guides-config" class="stack card">

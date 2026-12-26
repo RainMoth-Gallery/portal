@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { raw } from 'hono/html';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { TabletShell, Flash, Tip, Steps, PinPad, Choices, MoneyInput, Done, Pill, PhotoInput, PhotoScript } from '../views/ui';
+import { TabletShell, Flash, Steps, PinPad, Choices, MoneyInput, Done, Pill, PhotoInput, PhotoScript } from '../views/ui';
 import { requireDevice, getPerson, setPinCookie, clearPinCookie, can } from '../lib/auth';
 import { verifyPin, hashPin } from '../lib/crypto';
 import { buildRoster, currentSlot, shiftsForDate } from '../lib/roster';
@@ -13,7 +13,6 @@ import { tinBalance, addCash, eftposSince, cashSalesSince, recordCount, tinHasHi
 import { audit } from '../lib/audit';
 import { sendTemplate, recipientsFor } from '../lib/email';
 import { nextNumber } from '../lib/numbers';
-import { tipHidden } from './auth';
 import { commissionFor, reversePayment } from '../lib/membership';
 import { teamRoutes, teamLabel, requireShift } from './desk_team';
 
@@ -35,30 +34,34 @@ desk.get('/visitors', async (c) => {
   const t = await db.prepare('SELECT COALESCE(SUM(people_count),0) AS n, COUNT(*) AS g FROM visitor_entries WHERE date = ?').bind(date).first<{ n: number; g: number }>();
   const sizes = s.visitors.group_sizes.map(String);
   const more = (s.visitors.group_sizes.at(-1) ?? 5) + 1;
+  // The entry just saved on this tablet, so it can be undone.
+  const saved = Number(c.req.query('saved')) || 0;
+  const last = saved ? await db.prepare(`SELECT id, people_count, origin, reason FROM visitor_entries WHERE id = ? AND device_id = ? AND at > datetime('now', '-10 minutes')`).bind(saved, c.get('device')!.id).first<{ id: number; people_count: number; origin: string; reason: string }>() : null;
   return render(c, 'Visitors', (
     <TabletShell title="Visitors" right={onShift(c)}>
       <form method="post" class="tablet-body" id="visitor-form">
         <main class="tablet-main">
           <h1>Who just came in?</h1>
+          {last ? <div class="notice notice-ok saved-row" role="status"><span><b>Saved.</b> {last.people_count} {last.people_count === 1 ? 'person' : 'people'}, {last.origin}, {last.reason}</span><button class="btn btn-sm" formaction={`/desk/visitors/undo/${last.id}`} formnovalidate>Undo</button></div> : null}
           <section class="stack"><h2>1. How many people?</h2><Choices name="size" options={[...sizes, 'More']} cols={sizes.length + 1} required />
             <label class="field show-if-more" style="max-width:280px">How many people?<input type="number" name="size_more" inputmode="numeric" min={more} max={500} placeholder={`${more} or more`} /></label></section>
           <section class="stack"><h2>2. Where are they from?</h2><Choices name="origin" options={s.visitors.origins} cols={Math.min(5, s.visitors.origins.length)} required /></section>
           <section class="stack"><h2>3. Why did they come in?</h2><Choices name="reason" options={s.visitors.reasons} cols={Math.min(4, s.visitors.reasons.length)} required /></section>
-          <Tip id="desk-visitors" title="One tap per group" text="Tap one button in each row, then Save. Busy? Use the paper tally and enter it later." hidden={tipHidden(c, 'desk-visitors')} back="/desk/visitors" nested />
         </main>
         <aside class="tablet-aside">
           <div><span class="muted">Visitors today</span><div style="font-size:72px;font-weight:600;line-height:1">{t?.n ?? 0}</div><span class="muted">in {t?.g ?? 0} groups</span></div>
           <Flash msg={msg(c)} />
           <div class="grow" />
-          <div class="grid2"><a class="btn btn-sm" href="/desk/sales">Sales</a><a class="btn btn-sm btn-danger" href="/desk/messages">Messages</a></div>
-          <button class="btn btn-primary btn-big" id="visitor-save" disabled>Save</button>
-          <span class="small muted center" id="visitor-hint">Tap one button in each row first</span>
+          <span class="muted center" id="visitor-hint">It saves by itself when you have tapped one in each row.</span>
+          <button class="btn btn-primary btn-big" id="visitor-save" hidden>Save</button>
           <a class="btn-link center" href="/desk/visitors/paper">Enter a paper tally</a>
         </aside>
       </form>
-      {raw(`<script>(function(){var f=document.getElementById('visitor-form'),b=document.getElementById('visitor-save'),h=document.getElementById('visitor-hint'),m=f.querySelector('input[name=size_more]');
-function upd(){var more=f.querySelector('input[name=size][value=More]:checked');m.required=!!more;if(more&&document.activeElement!==m&&!m.value)m.focus();var ok=f.checkValidity();b.disabled=!ok;h.hidden=ok}
-f.addEventListener('change',upd);f.addEventListener('input',upd);upd();})();</script>`)}
+      {raw(`<script>(function(){var f=document.getElementById('visitor-form'),b=document.getElementById('visitor-save'),m=f.querySelector('input[name=size_more]'),sent=false;
+// Saves on the third tap. "More" needs a number typed, so it shows a Save button instead.
+function upd(e){if(sent)return;var more=f.querySelector('input[name=size][value=More]:checked');m.required=!!more;b.hidden=!more;if(more){if(document.activeElement!==m&&!m.value)m.focus();b.disabled=!f.checkValidity();return}if(e&&e.type==='change'&&f.checkValidity()){sent=true;f.requestSubmit(b)}}
+f.addEventListener('change',upd);f.addEventListener('input',upd);addEventListener('pageshow',function(e){if(e.persisted){sent=false;f.reset()}});upd();})();</script>`)}
+      <noscript><style>{'#visitor-save{display:flex !important}'}</style></noscript>
     </TabletShell>
   ));
 });
@@ -68,9 +71,19 @@ desk.post('/visitors', async (c) => {
   const f = await form(c);
   const n = f.size === 'More' ? parseInt(f.size_more, 10) : parseInt(f.size, 10);
   if (!n || n < 1 || n > 500 || !s.visitors.origins.includes(f.origin) || !s.visitors.reasons.includes(f.reason)) return c.redirect(withMsg('/desk/visitors', 'Tap one button in each row.'));
-  await c.env.DB.prepare('INSERT INTO visitor_entries (date, people_count, origin, reason, device_id, person_id) VALUES (?, ?, ?, ?, ?, ?)')
+  const r = await c.env.DB.prepare('INSERT INTO visitor_entries (date, people_count, origin, reason, device_id, person_id) VALUES (?, ?, ?, ?, ?, ?)')
     .bind(today(s.gallery.timezone), n, f.origin, f.reason, c.get('device')!.id, c.get('deskPerson')?.id ?? null).run();
-  return c.redirect(withMsg('/desk/visitors', `Saved: ${n} ${n === 1 ? 'person' : 'people'}`));
+  return c.redirect(`/desk/visitors?saved=${r.meta.last_row_id}`);
+});
+
+// Undo the entry just made: only from the same tablet, within 10 minutes.
+desk.post('/visitors/undo/:id', async (c) => {
+  const id = Number(c.req.param('id'));
+  const row = await c.env.DB.prepare(`SELECT * FROM visitor_entries WHERE id = ? AND device_id = ? AND at > datetime('now', '-10 minutes')`).bind(id, c.get('device')!.id).first();
+  if (!row) return c.redirect(withMsg('/desk/visitors', 'That entry can no longer be undone here.'));
+  await c.env.DB.prepare('DELETE FROM visitor_entries WHERE id = ?').bind(id).run();
+  await audit(c.env.DB, { personId: c.get('deskPerson')?.id, deviceId: c.get('device')!.id, action: 'visitors.undo', entity: 'visitor_entry', entityId: id, before: row });
+  return c.redirect(withMsg('/desk/visitors', 'Removed. Nothing was saved for that group.'));
 });
 
 desk.get('/visitors/paper', (c) => {

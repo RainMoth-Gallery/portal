@@ -3,7 +3,7 @@
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { CommitteeShell, Flash, Pill, MoneyInput } from '../views/ui';
+import { CommitteeShell, AddForm, Flash, Pill, MoneyInput } from '../views/ui';
 import { requireSignIn, requirePerm, can } from '../lib/auth';
 import { money, toCents } from '../lib/money';
 import { today, prettyDate, prettyStamp } from '../lib/time';
@@ -75,8 +75,8 @@ members.get('/', async (c) => {
                   </>}
                 </div>
                 <div class="row">
-                  <button class="btn btn-olive btn-sm" name="decision" value="approve">{st === 'reinstate' ? 'Reinstate' : 'Approved by the committee'}</button>
-                  {st !== 'reinstate' ? <button class="btn btn-danger btn-sm" name="decision" value="decline" formnovalidate>Not approved</button> : null}
+                  <button class="btn btn-olive btn-sm" name="decision" value="approve" data-confirm={st === 'reinstate' ? `Reinstate ${m.name}?` : `Approve ${m.name}?`} data-confirm-text={'They will be emailed.'} data-confirm-yes="Yes">{st === 'reinstate' ? 'Reinstate' : 'Approved by the committee'}</button>
+                  {st !== 'reinstate' ? <button class="btn btn-danger btn-sm" name="decision" value="decline" formnovalidate data-confirm={`Not approve ${m.name}?`} data-confirm-text={'This records the committee\'s decision.'} data-confirm-yes="Yes, not approved">Not approved</button> : null}
                   <a class="btn-link" href={`/committee/members/${m.id}`}>Open</a>
                 </div>
               </> : null}
@@ -104,8 +104,7 @@ members.get('/', async (c) => {
       </section>
 
       {canManage(c) ? (
-        <section class="box" id="add">
-          <h2>Add a member</h2>
+        <AddForm title="Add a member" id="add">
           <p class="small muted">For paper forms or people joining in person. Members don't need a portal login. If their email matches a volunteer or artist, they're linked automatically.</p>
           <form method="post" action="/committee/members" class="stack">
             <div class="grid3">
@@ -119,7 +118,7 @@ members.get('/', async (c) => {
             <label class="check"><input type="checkbox" name="existing" value="1" />Already a member (approved before the portal). Enter their details on the next page</label>
             <div><button class="btn btn-primary">Add</button></div>
           </form>
-        </section>
+        </AddForm>
       ) : null}
     </CommitteeShell>
   ));
@@ -266,8 +265,8 @@ members.get('/:id{[0-9]+}', async (c) => {
       </section>
 
       {manage ? (
-        <section class="box">
-          <h2>Committee decisions</h2>
+        <AddForm title="Change membership">
+          <p class="muted">Honorary life membership, resignation and termination.</p>
           <div class="cols">
             {!m.honorary && !m.ended_at ? (
               <form method="post" action={`/committee/members/${m.id}/honorary`} class="card stack">
@@ -275,7 +274,7 @@ members.get('/:id{[0-9]+}', async (c) => {
                 <p class="small">Needs a resolution of three-quarters of the committee, for outstanding service to the arts over more than ten years.</p>
                 <label class="field">Date of the resolution<input type="date" name="date" required /></label>
                 <label class="check"><input type="checkbox" required />Three-quarters of the committee voted in favour</label>
-                <div><button class="btn btn-sm">Confer Honorary Life Membership</button></div>
+                <div><button class="btn btn-sm" data-confirm={`Make ${m.name} an Honorary Life Member?`} data-confirm-text={'They will not pay fees again.'} data-confirm-yes="Yes, record it">Confer Honorary Life Membership</button></div>
               </form>
             ) : null}
             {!m.ended_at ? (
@@ -283,7 +282,7 @@ members.get('/:id{[0-9]+}', async (c) => {
                 <h3>Resignation (rule 7)</h3>
                 <p class="small">Takes effect when the written notice is received.</p>
                 <label class="field">Written notice received on<input type="date" name="date" value={now} required /></label>
-                <div><button class="btn btn-sm">Record resignation</button></div>
+                <div><button class="btn btn-sm" data-confirm={`Record that ${m.name} has resigned?`} data-confirm-text={'Their membership ends on the date you entered.'} data-confirm-yes="Yes, record it">Record resignation</button></div>
               </form>
             ) : null}
             {!m.ended_at ? (
@@ -293,7 +292,7 @@ members.get('/:id{[0-9]+}', async (c) => {
                 <label class="field">Committee resolution date<input type="date" name="date" value={now} required /></label>
                 <label class="check"><input type="checkbox" name="heard" value="1" required />The member was given a full and fair opportunity to present their case (8.2)</label>
                 <label class="field">Details<textarea name="details" rows={2} /></label>
-                <div><button class="btn btn-danger btn-sm">Record termination</button></div>
+                <div><button class="btn btn-danger btn-sm" data-confirm={`Record that ${m.name}'s membership is terminated?`} data-confirm-text={'Only do this after the committee has voted (rule 8).'} data-confirm-yes="Yes, record it">Record termination</button></div>
                 <p class="small muted">Rule 8.3: the member must be advised in writing. Send that letter yourself; this records the decision.</p>
               </form>
             ) : (
@@ -303,7 +302,7 @@ members.get('/:id{[0-9]+}', async (c) => {
               </form>
             )}
           </div>
-        </section>
+        </AddForm>
       ) : null}
 
       <div class="cols">
@@ -313,7 +312,7 @@ members.get('/:id{[0-9]+}', async (c) => {
             <table class="data"><thead><tr><th>Received</th><th>Amount</th><th>How</th><th>Covers</th><th></th></tr></thead><tbody>
               {pays.map((p: any) => (
                 <tr style={p.reversed_at ? 'opacity:.5;text-decoration:line-through' : ''}><td>{prettyDate(p.paid_on)}</td><td>{money(p.amount_cents)}</td><td>{p.method}{p.reference ? ` · ${p.reference}` : ''}{p.sale_id ? ` · sale ${p.sale_id}` : ''}</td><td>{prettyDate(p.period_from)} – {prettyDate(p.period_to)}</td>
-                  <td>{canTakeMoney(c) && !p.reversed_at && !p.sale_id ? <form method="post" action={`/committee/members/${m.id}/payments/${p.id}/reverse`}><button class="btn-link">Entered by mistake</button></form> : null}</td></tr>
+                  <td>{canTakeMoney(c) && !p.reversed_at && !p.sale_id ? <form method="post" action={`/committee/members/${m.id}/payments/${p.id}/reverse`}><button class="btn-link" data-confirm={'Undo this payment?'} data-confirm-text={`${money(p.amount_cents)}, received ${prettyDate(p.paid_on)}`} data-confirm-yes="Yes, undo it">Entered by mistake</button></form> : null}</td></tr>
               ))}
             </tbody></table>
           )}

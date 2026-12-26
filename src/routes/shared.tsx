@@ -54,20 +54,18 @@ export async function MessageList({ c, tab, base, compact = false, authorId, rea
               <span class="small muted">{prettyStamp(m.created_at, tz)}{m.edited_at ? ' · edited' : ''}</span>
             </div>
             <p style="white-space:pre-line">{m.body}</p>
-            <div class="row">
-              {mine || isCommittee ? (
-                <>
-                  <details><summary class="btn btn-sm">Edit</summary>
-                    <form method="post" action={`${base}/${m.id}/edit`} class="stack" style="margin-top:8px">
-                      <Hidden />
-                      <textarea name="body" required>{m.body}</textarea><button class="btn btn-sm btn-primary">Save changes</button>
-                    </form>
-                  </details>
-                  <form method="post" action={`${base}/${m.id}/delete`}><Hidden /><button class="btn btn-sm btn-danger">Delete</button></form>
-                </>
-              ) : null}
-              <form method="post" action={`${base}/${m.id}/done`}><Hidden /><button class="btn btn-sm" style="background:var(--cream);border-color:var(--cream)">Mark as done</button></form>
-            </div>
+            {mine || isCommittee ? (
+              <details><summary class="btn btn-sm">Change or remove</summary>
+                <div class="stack" style="margin-top:12px">
+                  <form method="post" action={`${base}/${m.id}/edit`} class="stack">
+                    <Hidden />
+                    <label class="field">Message<textarea name="body" required>{m.body}</textarea></label><button class="btn btn-sm btn-primary">Save changes</button>
+                  </form>
+                  <form method="post" action={`${base}/${m.id}/done`}><Hidden /><button class="btn btn-sm btn-block">Finished with. Remove it for everyone</button></form>
+                  <form method="post" action={`${base}/${m.id}/delete`}><Hidden /><button class="btn btn-sm btn-block btn-danger">Posted by mistake. Delete it</button></form>
+                </div>
+              </details>
+            ) : null}
           </article>
         );
       })}
@@ -130,6 +128,8 @@ export async function deleteMessage(c: C, personId: number, base: string) {
 
 export async function markDone(c: C, personId: number, base: string) {
   const id = Number(c.req.param('id'));
+  // Done hides the message for everyone, so only its author or the committee can do it.
+  if (!(await canChange(c, id, personId))) return c.redirect(withMsg(base, 'Only the person who wrote it, or the committee, can remove a message.'));
   await c.env.DB.prepare(`UPDATE messages SET done_at = datetime('now'), done_by = ? WHERE id = ?`).bind(personId, id).run();
   await audit(c.env.DB, { personId, action: 'message.done', entity: 'message', entityId: id });
   return c.redirect(base);

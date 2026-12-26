@@ -1,7 +1,7 @@
 /** @jsxImportSource hono/jsx */
 import { Hono, type Context } from 'hono';
 import type { AppEnv } from '../env';
-import { rememberArea, homeScreenTip } from './phone';
+import { rememberArea } from './phone';
 import { render, form, msg, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm } from '../lib/auth';
@@ -37,7 +37,6 @@ artist.get('/', async (c) => {
         <form method="post" action="/sign-out"><button class="btn btn-sm">Sign out</button></form>
       </div>
       <Flash msg={msg(c)} />
-      {await homeScreenTip(c, '/artist')}
       <div class="grid2">
         <div class="stat"><small>Waiting to be paid</small><div class="big-number" style="font-size:28px">{money(Math.round(owed))}</div></div>
         <div class="stat"><small>In the gallery</small><div class="big-number" style="font-size:28px">{items.filter((i: any) => i.status === 'in_gallery').length}</div></div>
@@ -55,6 +54,7 @@ artist.get('/', async (c) => {
       <div class="grid2"><a class="btn" href="/artist/statements">Statements</a><a class="btn" href="/artist/pre-register">Tell us what you're bringing</a></div>
       <div class="grid2"><a class="btn" href="/artist/payment">Payment details</a><a class="btn" href="/artist/profile">My details</a></div>
       <div class="grid2"><a class="btn" href="/membership">Membership</a><a class="btn" href="/settings">My email settings</a></div>
+      <a class="btn" href="/home-screen">Put Rain Moth on my home screen</a>
     </PhoneShell>
   ));
 });

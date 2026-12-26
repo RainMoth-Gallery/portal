@@ -142,7 +142,7 @@ export function canDrop(settings: Settings, date: string): SignupCheck {
   const days = daysBetween(today(settings.gallery.timezone), date);
   if (days < 0) return { ok: false, reason: 'That shift has passed.' };
   if (days < settings.roster.drop_days_before) {
-    return { ok: false, reason: `Shifts can only be dropped ${settings.roster.drop_days_before} or more days ahead. Please ask for a swap or phone the roster coordinator.` };
+    return { ok: false, reason: `Shifts can only be dropped ${settings.roster.drop_days_before} or more days ahead. Ask for cover, or phone the roster coordinator.` };
   }
   return { ok: true };
 }

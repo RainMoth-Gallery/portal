@@ -13,7 +13,7 @@ export const OPTIONAL_EMAILS = [
   { key: 'empty_shifts', area: 'volunteer', label: 'Monthly empty shifts', hint: 'Once a month, the shifts that still need someone' },
   { key: 'one_off', area: 'volunteer', label: 'One-off shifts', hint: 'When the committee adds an extra shift, like late night shopping or a bus group' },
   { key: 'urgent', area: 'volunteer', label: 'Urgent: nobody on tomorrow', hint: 'When the gallery has nobody rostered for the next day' },
-  { key: 'must_read', area: 'volunteer', label: 'Must-read reminders', hint: 'When the committee marks a guide as must-read and you have not read it' },
+  { key: 'must_read', area: 'volunteer', label: 'Guides to read', hint: 'When there is a guide the committee needs you to read' },
   { key: 'closures', area: 'volunteer', label: 'Gallery closed on your shift day', hint: 'When the committee closes the gallery on a day you are rostered' },
   { key: 'weekly_digest', area: 'committee', label: 'Weekly summary', hint: 'Monday morning: the week in review' },
 ] as const;
