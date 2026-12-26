@@ -15,6 +15,8 @@ import { googleConfigured, mirrorToSheets, listGuideDocs, folderIdFrom, driveRoo
 import { textToHtml } from '../lib/sanitize';
 import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { safeUploadType } from '../lib/uploads';
+import { checkConnection, websiteConnected, WebsiteError } from '../lib/github';
+import { getState, setState, hoursForWebsite, syncHours, type ClosureRow } from '../lib/website';
 
 export const settingsRoutes = new Hono<AppEnv>();
 settingsRoutes.use('*', requireSignIn, requirePerm('committee.view'));
@@ -27,7 +29,7 @@ const SECTIONS: [string, string][] = [
   ['money', 'Money'], ['receipts', 'Receipts'], ['membership', 'Membership'], ['item_numbers', 'Item numbers'], ['shop', 'Shop items'], ['visitors', 'Visitor categories'],
   ['checklists', 'Opening and closing checklists'], ['guides', 'Guides'], ['induction', 'Induction steps'], ['workshops', 'Workshops'],
   ['emails', 'Email wording'], ['alerts', 'Who gets alerts'], ['roles', 'Roles and permissions'], ['privacy', 'Privacy and keeping data'],
-  ['google', 'Google Drive and Sheets'], ['website', 'Website feed'], ['history', 'Change history'],
+  ['google', 'Google Drive and Sheets'], ['website', 'Website'], ['history', 'Change history'],
 ];
 /** The Settings menu, in groups. Day-to-day pages (shop items, workshops, change history) live under other menu items instead. */
 const GROUPS: [string, string[]][] = [
@@ -52,7 +54,7 @@ const ALL_PERMS: [string, string][] = [
   ['applications', 'Artist applications'], ['registers', 'Registers (WWCC, keys)'], ['settings.edit', 'Change settings'],
   ['reports.manage', 'Update maintenance status'], ['incidents.view', 'Read incident reports'], ['child_safety.view', 'Read child safety concerns'],
   ['money.view', 'See money'], ['money.edit', 'Money settings, payouts, adjustments'], ['banking', 'Take cash for banking (tablet PIN)'],
-  ['bank.details', 'Verify artist bank details'], ['website.edit', 'Website editor'], ['artist.self', 'Artist portal'],
+  ['bank.details', 'Verify artist bank details'], ['website.edit', 'Send website changes for approval'], ['website.publish', 'Put website changes live and approve them'], ['artist.self', 'Artist portal'],
   ['roles.edit', 'Change roles and permissions'],
 ];
 
@@ -116,6 +118,8 @@ const TA = ({ label, name, value, hint, rows = 5 }: { label: string; name: strin
 const CB = ({ label, name, checked }: { label: string; name: string; checked: boolean }) => (
   <label class="check"><input type="checkbox" name={name} value="1" checked={checked} />{label}</label>
 );
+
+const AddDetails = ({ title, children }: { title: string; children?: Child }) => <details><summary>{title}</summary><div class="stack" style="margin-top:12px">{children}</div></details>;
 
 settingsRoutes.get('/', (c) => c.redirect('/committee/settings/gallery'));
 
@@ -421,7 +425,7 @@ settingsRoutes.get('/:section', async (c) => {
       ));
     }
     case 'alerts': {
-      const labels: Record<string, string> = { not_opened: 'Gallery not opened on time', lone_volunteer: 'Volunteer hasn’t ended their shift', incidents: 'Incident reports', maintenance: 'Hazards and repairs', child_safety: 'Child safety concerns', banking: 'Cash for banking and takings differences', committee_messages: 'Messages to the committee', applications: 'New artist applications' };
+      const labels: Record<string, string> = { not_opened: 'Gallery not opened on time', lone_volunteer: 'Volunteer hasn’t ended their shift', incidents: 'Incident reports', maintenance: 'Hazards and repairs', child_safety: 'Child safety concerns', banking: 'Cash for banking and takings differences', committee_messages: 'Messages to the committee', applications: 'New artist applications', website: 'Website changes waiting for an OK' };
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Who gets alerts" intro={`Role names or email addresses, separated by commas. Roles: ${Object.keys(s.roles).join(', ')}.`}>
           {Object.keys(DEFAULTS.alerts).map((k) => <F label={labels[k] ?? k} name={k} value={((s.alerts as any)[k] ?? []).join(', ')} />)}
@@ -472,15 +476,44 @@ settingsRoutes.get('/:section', async (c) => {
         </Shell>
       ));
     }
-    case 'website':
+    case 'website': {
+      const w = s.website;
+      let status: { ok: boolean; text: string };
+      if (!websiteConnected(c.env)) status = { ok: false, text: 'Not connected yet. The portal needs a key to the website’s files (the GITHUB_TOKEN secret).' };
+      else try {
+        const r = await checkConnection(c.env, s);
+        await setState(db, 'key_expires', r.expires);
+        status = r.canSave ? { ok: true, text: `Connected.${r.expires ? ` The key runs out on ${prettyDate(r.expires, true)}.` : ''}` } : { ok: false, text: 'The key can read the website but not change it.' };
+        await setState(db, 'key_error', r.canSave ? null : status.text);
+      } catch (e) { status = { ok: false, text: e instanceof WebsiteError ? e.message : 'The connection could not be checked.' }; }
+      const hoursError = await getState(db, 'hours_error');
+      const closures = (await db.prepare('SELECT date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ? ORDER BY date_from').bind(today(tz)).all<ClosureRow>()).results ?? [];
+      const shown = hoursForWebsite(s, closures, today(tz));
       return render(c, 'Settings', (
-        <Shell c={c} section={section} title="Website feed" intro="rainmoth.org reads opening hours, closures and open calls from the portal. It can't change anything here.">
-          <CB label="Share opening hours" name="show_hours" checked={s.public_feed.show_hours} />
-          <CB label="Share closures (with a banner if ticked on the closure)" name="show_closures" checked={s.public_feed.show_closures} />
-          <TA label="Websites allowed to read the feed (one per line)" name="allowed_origins" value={(s.public_feed.allowed_origins ?? []).join('\n')} rows={3} />
-          <div class="panel stack small"><span>Hours and closures: <code>{c.env.BASE_URL}/api/public/hours</code></span><span>Open calls: <code>{c.env.BASE_URL}/api/public/calls</code></span><span>Application form posts to: <code>{c.env.BASE_URL}/api/public/apply</code></span></div>
+        <Shell c={c} section={section} title="Website" intro="How the portal and rainmoth.org work together.">
+          <h3>Connection</h3>
+          <div class={`notice ${status.ok ? 'notice-info' : 'notice-warn'}`}>{status.text}</div>
+          <h3>Opening hours and closures</h3>
+          <CB label="Show the portal’s opening hours and closures on the website" name="hours_on" checked={w.hours_on} />
+          {w.hours_on && hoursError ? <div class="notice notice-warn">The last update didn’t reach the website: {hoursError}</div> : null}
+          <details open={!w.hours_on}><summary>{w.hours_on ? 'What the website shows' : 'What the website will show when this is on. Check it first.'}</summary>
+            <dl class="facts" style="margin-top:12px">{shown.hours.map((h) => <><dt>{h.day}</dt><dd>{h.closed ? 'Closed' : `${prettyTime(h.open)} to ${prettyTime(h.close)}`}</dd></>)}</dl>
+            {shown.closures.map((x) => <p>{x.message}</p>)}
+            {shown.extraOpenings.map((x) => <p>Also open: {prettyDate(x.date, true)}, {prettyTime(x.from)} to {prettyTime(x.to)} ({x.name})</p>)}
+            <p style="margin-top:8px"><a href="/committee/settings/hours">Change opening hours</a> · <a href="/committee/roster/closures">Closures</a></p>
+          </details>
+          <F label="Show the “closed” banner this many days before" name="banner_days" type="number" min="0" max="30" value={w.banner_days} />
+          <AddDetails title="Advanced">
+            <F label="Website’s GitHub project" name="repo" value={w.repo} />
+            <F label="Branch" name="branch" value={w.branch} />
+            <CB label="Share opening hours in the feed" name="show_hours" checked={s.public_feed.show_hours} />
+            <CB label="Share closures in the feed" name="show_closures" checked={s.public_feed.show_closures} />
+            <TA label="Websites allowed to read the feed (one per line)" name="allowed_origins" value={(s.public_feed.allowed_origins ?? []).join('\n')} rows={3} />
+            <div class="panel stack small"><span>Hours and closures: <code>{c.env.BASE_URL}/api/public/hours</code></span><span>Open calls: <code>{c.env.BASE_URL}/api/public/calls</code></span><span>Application form posts to: <code>{c.env.BASE_URL}/api/public/apply</code></span></div>
+          </AddDetails>
         </Shell>
       ));
+    }
     case 'history': {
       const rows = (await db.prepare(`SELECT a.*, p.name FROM audit_log a LEFT JOIN people p ON p.id = a.person_id ORDER BY a.id DESC LIMIT 200`).all<any>()).results ?? [];
       return render(c, 'Settings', (
@@ -771,7 +804,20 @@ settingsRoutes.post('/:section', async (c) => {
     }
     case 'website':
       await saveSetting(db, 'public_feed', { show_hours: !!str(b, 'show_hours'), show_closures: !!str(b, 'show_closures'), allowed_origins: lines(b, 'allowed_origins') }, pid);
-      return back();
+      {
+        const repo = str(b, 'repo');
+        const branch = str(b, 'branch') || 'main';
+        if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^[\w./-]+$/.test(branch) || branch.includes('..')) return back('The GitHub project or branch name doesn’t look right. Nothing about the website was changed.');
+        const next = { repo, branch, hours_on: !!str(b, 'hours_on'), banner_days: Math.min(30, Math.max(0, Math.round(num(b, 'banner_days', 3)))) };
+        await saveSetting(db, 'website', next, pid);
+        if (next.hours_on && !websiteConnected(c.env)) return back('Saved. The hours will go to the website once it is connected.');
+        try {
+          const sent = await syncHours(c.env, { ...s, website: next });
+          return back(sent ? 'Saved. The website updates in a few minutes.' : 'Saved.');
+        } catch (e) {
+          return back(`Saved, but the website wasn’t updated: ${e instanceof WebsiteError ? e.message : 'please try again later.'}`);
+        }
+      }
   }
   return c.notFound();
 });

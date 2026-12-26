@@ -15,6 +15,8 @@ export type Bindings = {
   GOOGLE_REFRESH_TOKEN?: string;
   TURNSTILE_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;
+  GITHUB_TOKEN?: string;     // key to the website's files
+  GITHUB_API_URL?: string;   // tests only
 };
 
 export type Person = {

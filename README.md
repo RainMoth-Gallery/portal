@@ -167,3 +167,7 @@ Only the origins listed in **Settings › Website feed** can read the feed from 
 - Barcode scanner and label printer (on hold). Item numbers are typed for now.
 - Offline mode. If the internet drops, use the paper backup sheets and enter them later
   (Visitors › Enter a paper tally).
+
+## Update the website (rainmoth.org)
+`/website` lets website editors add, change and remove events. Their changes wait for the committee (To do); the committee's go straight on. The portal saves the website's own files to GitHub in one commit, and the website rebuilds itself. Settings > Website turns on sending opening hours and closures (`src/data/portal-hours.json` in the website project).
+Needs the `GITHUB_TOKEN` secret: a fine-grained token for the website project only, Contents read and write. The website's history is public, so commit messages never carry volunteers' names.

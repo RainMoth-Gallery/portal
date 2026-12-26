@@ -15,6 +15,7 @@ import { members } from './routes/members';
 import { people, committeeSearch } from './routes/people';
 import { artist } from './routes/artist';
 import { phone } from './routes/phone';
+import { website } from './routes/website';
 import { runJobs } from './lib/jobs';
 import { serveUpload } from './lib/uploads';
 
@@ -74,6 +75,7 @@ app.route('/committee/people', people);
 app.route('/committee/search', committeeSearch);
 app.route('/committee', committee);
 app.route('/artist', artist);
+app.route('/website', website);
 app.route('/', phone); // last: its sign-in check covers everything not matched above
 
 app.notFound((c) => c.html('<!doctype html><link rel="stylesheet" href="/styles.css"><main class="center-page"><h1>Page not found</h1><a class="btn" href="/">Back to start</a></main>', 404));
