@@ -132,7 +132,7 @@ committee.get('/', async (c) => {
   const diffs = money_ ? (await db.prepare(`SELECT COUNT(*) AS n FROM shift_logs WHERE ended_at IS NOT NULL AND date >= ? AND (ABS(COALESCE(cash_counted_cents,0) - COALESCE(cash_expected_cents,0)) > 0 OR ABS(COALESCE(eftpos_slip_cents,0) - COALESCE(eftpos_expected_cents,0)) > 0)`).bind(addDays(now, -14)).first<{ n: number }>())?.n ?? 0 : 0;
   const wwccDue = can(c, 'registers') ? (await db.prepare(`SELECT COUNT(*) AS n FROM wwcc w JOIN people p ON p.id = w.person_id WHERE p.active = 1 AND w.reverify_by IS NOT NULL AND w.reverify_by < ?`).bind(addDays(now, 60)).first<{ n: number }>())?.n ?? 0 : 0;
   const web = can(c, 'committee.edit') || can(c, 'website.publish') ? (await db.prepare(`SELECT w.id, w.title, w.action, p.name FROM website_changes w LEFT JOIN people p ON p.id = w.created_by WHERE w.status = 'waiting' ORDER BY w.updated_at`).all<any>()).results ?? [] : [];
-  const webProblem = can(c, 'settings.edit') ? await websiteProblem(db, now) : null;
+  const webProblem = can(c, 'settings.edit') ? await websiteProblem(db) : null;
   const msgs = (await db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE m.audience = 'committee' AND m.deleted_at IS NULL AND m.done_at IS NULL AND m.author_id != ? AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.person_id = ?)`).bind(me(c).id, me(c).id).first<{ n: number }>())?.n ?? 0;
   const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + web.length + (webProblem ? 1 : 0) + (openSlots.length ? 1 : 0) + (msgs ? 1 : 0);
   const here = '/committee';

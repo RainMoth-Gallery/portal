@@ -164,7 +164,7 @@ export const DEFAULTS = {
     consignment_receipt: { subject: 'Consignment receipt', body: 'Hi {{name}},\n\nThank you for your work. Items received:\n\n{{list}}' },
   },
   public_feed: { show_hours: true, show_closures: true, allowed_origins: ['https://rainmoth.org', 'https://www.rainmoth.org'] },
-  // Changes to rainmoth.org made in the portal. The key itself is a secret (GITHUB_TOKEN), never a setting.
+  // Changes to rainmoth.org made in the portal. The key is a secret (GITHUB_APP_KEY), never a setting.
   website: { repo: 'RainMoth-Gallery/website', branch: 'main', hours_on: false, banner_days: 3 },
   // The one Google Drive folder the portal uses (paste the folder link in Settings). Never Drive root.
   google: { drive_folder_id: '' },

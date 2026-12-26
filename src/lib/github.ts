@@ -1,5 +1,6 @@
 // Saves files to the website's GitHub project. The website rebuilds itself after every save.
-// The key (GITHUB_TOKEN secret) should reach the website project only, with "Contents: read and write".
+// Uses the gallery's own GitHub App (GITHUB_APP_ID and GITHUB_APP_KEY secrets), installed on the website project only.
+import { appJwt } from './githubapp';
 import type { Bindings } from '../env';
 import type { Settings } from './defaults';
 
@@ -8,28 +9,61 @@ export class WebsiteError extends Error {}
 
 export type FileChange = { path: string; text: string } | { path: string; base64: string } | { path: string; remove: true };
 
-export const websiteConnected = (env: Bindings) => !!env.GITHUB_TOKEN;
+export const websiteConnected = (env: Bindings) => !!env.GITHUB_APP_ID && !!env.GITHUB_APP_KEY;
 
 const encPath = (p: string) => p.split('/').map(encodeURIComponent).join('/');
 
-async function call(env: Bindings, s: Settings, path: string, init?: { method: string; body: unknown }): Promise<Response> {
-  if (!env.GITHUB_TOKEN) throw new WebsiteError('The website isn’t connected to the portal yet.');
-  if (!/^[\w.-]+\/[\w.-]+$/.test(s.website.repo)) throw new WebsiteError('The website’s GitHub project name isn’t right. Check Settings › Website.');
-  let res: Response;
+type Init = { method: string; body: unknown };
+
+async function send(env: Bindings, path: string, auth: string, init?: Init): Promise<Response> {
   try {
-    res = await fetch(`${env.GITHUB_API_URL || 'https://api.github.com'}/repos/${s.website.repo}${path}`, {
+    return await fetch(`${env.GITHUB_API_URL || 'https://api.github.com'}${path}`, {
       method: init?.method ?? 'GET',
-      headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'rainmoth-portal', ...(init ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: `Bearer ${auth}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'rainmoth-portal', ...(init ? { 'Content-Type': 'application/json' } : {}) },
       body: init ? JSON.stringify(init.body) : undefined,
     });
   } catch (e) {
     console.error('github unreachable', e);
     throw new WebsiteError('The website’s files couldn’t be reached. Please try again in a few minutes.');
   }
-  if (res.status === 401) throw new WebsiteError('The portal’s key to the website has run out or is wrong. The committee needs to put in a new one.');
-  if (res.status === 403 || res.status === 429) {
-    console.error('github refused', path, res.status, await res.text());
-    throw new WebsiteError('The website refused the change. The portal’s key may not have the right access.');
+}
+
+/** The current one-hour pass, kept while this copy of the portal is running. */
+let pass: { for: string; token: string; until: number } | null = null;
+
+async function getPass(env: Bindings, s: Settings, fresh = false): Promise<string> {
+  if (!websiteConnected(env)) throw new WebsiteError('The website isn’t connected to the portal yet.');
+  const repo = s.website.repo;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new WebsiteError('The website’s GitHub project name isn’t right. Check Settings › Website.');
+  const id = `${env.GITHUB_APP_ID}:${repo}`;
+  if (!fresh && pass?.for === id && pass.until > Date.now() + 5 * 60000) return pass.token;
+  pass = null;
+  let jwt: string;
+  try {
+    jwt = await appJwt(env.GITHUB_APP_ID!, env.GITHUB_APP_KEY!);
+  } catch (e) {
+    console.error('github app key unusable', e instanceof Error ? e.message : '');
+    throw new WebsiteError('The website key (GITHUB_APP_KEY) isn’t a complete key file. Paste the whole file in again.');
+  }
+  const found = await send(env, `/repos/${repo}/installation`, jwt);
+  if (found.status === 401) throw new WebsiteError('GitHub didn’t accept the website key. Check that GITHUB_APP_ID and GITHUB_APP_KEY belong to the same app.');
+  if (found.status === 404) throw new WebsiteError('The gallery’s GitHub App isn’t installed on the website project.');
+  const { id: installation } = await ok<{ id: number }>(found);
+  // Ask for the website project and its files only, even if the app is ever given more.
+  const made = await send(env, `/app/installations/${installation}/access_tokens`, jwt, { method: 'POST', body: { repositories: [repo.split('/')[1]], permissions: { contents: 'write' } } });
+  if (made.status === 403 || made.status === 422) throw new WebsiteError('The gallery’s GitHub App can’t change the website’s files. Its Contents permission needs to be Read and write.');
+  const t = await ok<{ token: string; expires_at: string }>(made);
+  pass = { for: id, token: t.token, until: Date.parse(t.expires_at) };
+  return t.token;
+}
+
+async function call(env: Bindings, s: Settings, path: string, init?: Init): Promise<Response> {
+  const url = `/repos/${s.website.repo}${path}`;
+  let res = await send(env, url, await getPass(env, s), init);
+  if (res.status === 401) res = await send(env, url, await getPass(env, s, true), init); // the pass was cancelled early: get another
+  if (res.status === 401 || res.status === 403 || res.status === 429) {
+    console.error('github refused', path, res.status, (await res.text()).slice(0, 500));
+    throw new WebsiteError('GitHub refused the change to the website. Please try again in a few minutes.');
   }
   return res;
 }
@@ -61,12 +95,12 @@ export async function readFile(env: Bindings, s: Settings, path: string, ref = s
   return fromBase64((await ok<{ content: string }>(res)).content);
 }
 
-/** Can the key see the project, may it save, and when does it run out? */
-export async function checkConnection(env: Bindings, s: Settings): Promise<{ canSave: boolean; expires: string | null }> {
-  const res = await call(env, s, '');
-  if (res.status === 404) throw new WebsiteError('The portal’s key can’t see the website’s GitHub project.');
-  const repo = await ok<{ permissions?: { push?: boolean } }>(res);
-  return { canSave: repo.permissions?.push !== false, expires: res.headers.get('github-authentication-token-expiration')?.slice(0, 10) ?? null };
+/** Throws, with what to fix, unless the portal can change the website's files right now. */
+export async function checkConnection(env: Bindings, s: Settings): Promise<void> {
+  await getPass(env, s, true);
+  const res = await call(env, s, `/git/ref/heads/${encPath(s.website.branch)}`);
+  if (res.status === 404) throw new WebsiteError(`The website project has no branch called ${s.website.branch}. Check Settings › Website.`);
+  await ok(res);
 }
 
 /**

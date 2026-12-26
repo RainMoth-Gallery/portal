@@ -479,12 +479,11 @@ settingsRoutes.get('/:section', async (c) => {
     case 'website': {
       const w = s.website;
       let status: { ok: boolean; text: string };
-      if (!websiteConnected(c.env)) status = { ok: false, text: 'Not connected yet. The portal needs a key to the website’s files (the GITHUB_TOKEN secret).' };
+      if (!websiteConnected(c.env)) status = { ok: false, text: 'Not connected yet. It needs the gallery’s GitHub App: the GITHUB_APP_ID and GITHUB_APP_KEY secrets in Cloudflare.' };
       else try {
-        const r = await checkConnection(c.env, s);
-        await setState(db, 'key_expires', r.expires);
-        status = r.canSave ? { ok: true, text: `Connected.${r.expires ? ` The key runs out on ${prettyDate(r.expires, true)}.` : ''}` } : { ok: false, text: 'The key can read the website but not change it.' };
-        await setState(db, 'key_error', r.canSave ? null : status.text);
+        await checkConnection(c.env, s);
+        status = { ok: true, text: 'Connected.' };
+        await setState(db, 'key_error', null);
       } catch (e) { status = { ok: false, text: e instanceof WebsiteError ? e.message : 'The connection could not be checked.' }; }
       const hoursError = await getState(db, 'hours_error');
       const closures = (await db.prepare('SELECT date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ? ORDER BY date_from').bind(today(tz)).all<ClosureRow>()).results ?? [];

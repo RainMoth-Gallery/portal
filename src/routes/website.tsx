@@ -11,7 +11,7 @@ import { requireSignIn, can, getPerson } from '../lib/auth';
 import { audit } from '../lib/audit';
 import { sendEmail, recipientsFor } from '../lib/email';
 import { randomToken } from '../lib/crypto';
-import { today, addDays, prettyDate, prettyTime, prettyStamp } from '../lib/time';
+import { today, prettyDate, prettyTime, prettyStamp } from '../lib/time';
 import { serveUpload } from '../lib/uploads';
 import { listFiles, readFile, saveFiles, websiteConnected, WebsiteError, type FileChange } from '../lib/github';
 import { EVENTS_DIR, EVENT_TYPES, EMPTY_EVENT, checkStep, cleanJpeg, getState, readEvent, slug, writeEvent, type EventData, type Step } from '../lib/website';
@@ -45,11 +45,9 @@ website.use('*', requireSignIn, async (c, next) => {
 });
 
 /** For the committee To do list: something about the website connection that needs fixing. */
-export async function websiteProblem(db: D1Database, day: string): Promise<string | null> {
+export async function websiteProblem(db: D1Database): Promise<string | null> {
   const err = (await getState(db, 'key_error')) ?? (await getState(db, 'hours_error'));
-  if (err) return `Website: ${err}`;
-  const exp = await getState(db, 'key_expires');
-  return exp && exp <= addDays(day, 30) ? `The portal’s key to the website runs out on ${prettyDate(exp)}` : null;
+  return err ? `Website: ${err}` : null;
 }
 
 /** A change this person may see: their own, or anyone's if they can approve. */

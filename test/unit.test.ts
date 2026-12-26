@@ -9,6 +9,7 @@ import { draftTotal, amountDue } from '../src/routes/sales';
 import { toCsv } from '../src/routes/committee';
 import { folderIdFrom } from '../src/lib/google';
 import { fill } from '../src/lib/email';
+import { appJwt } from '../src/lib/githubapp';
 import { readEvent, writeEvent, checkStep, webAddress, slug, cleanJpeg, hoursForWebsite, type EventData } from '../src/lib/website';
 
 describe('money', () => {
@@ -316,5 +317,19 @@ describe('website', () => {
     expect(h.closures[0].showFrom).toBe('2027-01-02');
     expect(h.closures[0].message).toContain('(extreme heat).');
     expect(JSON.stringify(h)).not.toContain('secret');
+  });
+});
+
+describe('github app key', () => {
+  it('signs with the key file GitHub gives, however it was pasted', async () => {
+    // @ts-expect-error node types aren't installed; the tests run in Node
+    const { generateKeyPairSync, createVerify } = await import('node:crypto');
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    for (const pem of [privateKey, privateKey.replace(/\n/g, ' '), privateKey.replace(/\n/g, '\\n'), `"${privateKey}"`]) {
+      const [h, b, sig] = (await appJwt(' 12345 ', pem)).split('.');
+      expect(createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, sig, 'base64url')).toBe(true);
+      expect(JSON.parse(Buffer.from(b, 'base64url').toString()).iss).toBe('12345');
+    }
+    await expect(appJwt('1', 'half a key')).rejects.toThrow();
   });
 });

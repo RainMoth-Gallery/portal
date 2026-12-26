@@ -15,7 +15,8 @@ export type Bindings = {
   GOOGLE_REFRESH_TOKEN?: string;
   TURNSTILE_SECRET?: string;
   TURNSTILE_SITE_KEY?: string;
-  GITHUB_TOKEN?: string;     // key to the website's files
+  GITHUB_APP_ID?: string;    // the gallery's GitHub App, which saves the website's files
+  GITHUB_APP_KEY?: string;   // its private key file (does not expire)
   GITHUB_API_URL?: string;   // tests only
 };
 

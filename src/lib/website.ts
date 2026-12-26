@@ -145,7 +145,7 @@ export async function syncHours(env: Bindings, s: Settings): Promise<boolean> {
   }
 }
 
-/** Once a day: note when the key runs out, and clear out things nobody finished. */
+/** Once a day: check the portal can still reach the website, and clear out things nobody finished. */
 export async function websiteDaily(env: Bindings, s: Settings) {
   const db = env.DB;
   const old = (await db.prepare(`SELECT id, photo_key FROM website_changes WHERE status = 'draft' AND updated_at < datetime('now', '-60 days')`).all<{ id: number; photo_key: string | null }>()).results ?? [];
@@ -155,9 +155,8 @@ export async function websiteDaily(env: Bindings, s: Settings) {
   }
   if (!websiteConnected(env)) return;
   try {
-    const r = await checkConnection(env, s);
-    await setState(db, 'key_expires', r.expires);
-    await setState(db, 'key_error', r.canSave ? null : 'The portal’s key can read the website but not change it.');
+    await checkConnection(env, s);
+    await setState(db, 'key_error', null);
   } catch (e) {
     await setState(db, 'key_error', e instanceof Error ? e.message : 'Unknown problem');
   }
