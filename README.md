@@ -135,16 +135,16 @@ connect that account's refresh token and paste the new folder link — nothing i
    npx wrangler d1 execute rainmoth-portal --remote --command \
      "INSERT INTO people (name, email, roles, inducted) VALUES ('Your Name', 'you@example.com', '[\"committee\",\"volunteer\"]', 1)"
    ```
-2. Sign in at volunteers.rainmoth.org with that email. Add everyone else under **Committee › People › Add someone**
+2. Sign in at portal.rainmoth.org with that email. Add everyone else under **Committee › People › Add someone**
    (a welcome email with a sign-in link goes to each). Set each committee member's 4-digit PIN on their page.
 3. Tablet: **Committee › People › Tablets › Set up a new tablet** gives a 6-digit code. On the tablet open
-   `volunteers.rainmoth.org/desk/setup` and enter it. If the tablet is lost, revoke it on the same page.
+   `portal.rainmoth.org/desk/setup` and enter it. If the tablet is lost, revoke it on the same page.
 
 ### 5. Website (rainmoth.org)
 
-- Hours and closures: `GET https://volunteers.rainmoth.org/api/public/hours`
-- Open calls: `GET https://volunteers.rainmoth.org/api/public/calls`
-- Application form: `POST https://volunteers.rainmoth.org/api/public/apply` (multipart form; fields
+- Hours and closures: `GET https://portal.rainmoth.org/api/public/hours`
+- Open calls: `GET https://portal.rainmoth.org/api/public/calls`
+- Application form: `POST https://portal.rainmoth.org/api/public/apply` (multipart form; fields
   `call_id, name, email, phone, town, website, medium, works_count, price_range, statement, images`
   (up to 6), plus an empty hidden `website_url_confirm` as a spam trap). Add a Cloudflare Turnstile
   widget and the `TURNSTILE_SECRET` secret to switch on the spam check.
