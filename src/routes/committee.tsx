@@ -9,6 +9,7 @@ import { shiftMax, type Settings } from '../lib/defaults';
 import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday, daysBetween } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
 import { comingUp, type ComingUp, type ComingUpRows } from '../lib/comingup';
+import { canEditCalendar as edit, shiftText, tellPerson, createClosure, createNote, createOneOff, activeVolunteers } from '../lib/calendar';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { websiteProblem } from './website';
@@ -26,7 +27,6 @@ committee.use('*', requireSignIn, requirePerm('committee.view'));
 
 type C = Context<AppEnv>;
 const me = (c: C) => c.get('person')!;
-const edit = (c: C) => can(c, 'committee.edit') || can(c, 'roster.manage');
 const csvCell = (v: unknown) => {
   let s = v == null ? '' : String(v);
   // Text starting with = + - @ would run as a formula in Excel, so it is marked as plain text.
@@ -265,23 +265,6 @@ committee.get('/roster', async (c) => {
 // ---------- One shift: put people on, take them off, swap ----------
 type OnShift = { id: number; date: string; slot: string; person_id: number; source: string; name: string; email: string | null; inducted: number };
 
-function shiftText(s: Settings, date: string, slot: string) {
-  const def = shiftsForDate(s, date).find((d) => d.id === slot);
-  return `${prettyDate(date, true)}, ${def ? `${prettyTime(def.start)} – ${prettyTime(def.end)}` : slot}`;
-}
-
-async function tellPerson(c: C, to: { name: string; email: string | null }, on: boolean, date: string, slot: string) {
-  if (!to.email) return;
-  const s = c.get('settings');
-  const when = shiftText(s, date, slot);
-  const first = to.name.split(' ')[0];
-  if (on) {
-    await sendEmail(c.env, s, to.email, `You're on the roster: ${when}`, `Hi ${first},\n\nThe committee has put you on the roster for ${when}.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts\n\nIf you can't make it, tap “I can't make it” in the portal or reply to this email.`);
-  } else {
-    await sendEmail(c.env, s, to.email, `You're off the roster: ${when}`, `Hi ${first},\n\nThe committee has taken you off the roster for ${when}. You don't need to come in for that shift.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts`);
-  }
-}
-
 const shiftUrl = (date: string, slot: string, m?: string) => {
   const u = `/committee/roster/shift?date=${date}&slot=${encodeURIComponent(slot)}`;
   return m ? withMsg(u, m) : u;
@@ -303,8 +286,7 @@ committee.get('/roster/shift', async (c) => {
   const closed = await closureFor(db, date);
   const people = (await (await onShift(db, 's.date = ? AND s.slot = ? ORDER BY s.created_at', date, slot)).all<OnShift>()).results ?? [];
   const max = shiftMax(def);
-  const vols = ((await db.prepare(`SELECT id, name, inducted, roles FROM people WHERE active = 1 ORDER BY name`).all<{ id: number; name: string; inducted: number; roles: string }>()).results ?? [])
-    .filter((v) => JSON.parse(v.roles || '[]').includes('volunteer') && !people.some((p) => p.person_id === v.id));
+  const vols = (await activeVolunteers(db)).filter((v) => !people.some((p) => p.person_id === v.id));
   const opt = (v: { id: number; name: string; inducted: number }) => <option value={v.id}>{v.name}{v.inducted ? '' : ' (in induction)'}</option>;
   const tick = <label class="check small"><input type="checkbox" name="tell" value="1" checked />Email them about the change</label>;
   return render(c, 'Change a shift', (
@@ -482,7 +464,6 @@ committee.get('/roster/one-off', async (c) => {
 committee.post('/roster/one-off', async (c) => {
   if (!edit(c)) return c.redirect('/committee/roster/one-off');
   const s = c.get('settings');
-  const db = c.env.DB;
   const f = await form(c);
   const back = (m: string) => c.redirect(withMsg('/committee/roster/one-off', m));
   const label = (f.label ?? '').trim().slice(0, 60);
@@ -492,20 +473,7 @@ committee.post('/roster/one-off', async (c) => {
   if (!label) return back('Please give the shift a name.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date ?? '') || f.date < today(s.gallery.timezone)) return back('Please choose today or a later date.');
   if (!TIME.test(f.start ?? '') || !TIME.test(f.end ?? '') || f.end <= f.start) return back('Please check the times. The finish must be after the start.');
-  const r = await db.prepare(`INSERT INTO extra_shifts (date, start, "end", label, volunteers, max, note, public, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(f.date, f.start, f.end, label, volunteers, max, note || null, f.public ? 1 : 0, me(c).id).run();
-  const id = Number(r.meta.last_row_id);
-  await audit(db, { personId: me(c).id, action: 'roster.one_off_add', entity: 'extra_shift', entityId: id, after: { date: f.date, start: f.start, end: f.end, label, volunteers, max, public: !!f.public } });
-  const closed = await closureFor(db, f.date);
-  let sent = false;
-  if (f.notify && !closed) {
-    const to = await recipientsFor(db, ['volunteer']);
-    const when = `${prettyDate(f.date, true)}, ${prettyTime(f.start)} – ${prettyTime(f.end)}`;
-    await sendEmail(c.env, s, to, `Extra shift: ${label}, ${prettyDate(f.date, true)}`,
-      `Hi,\n\nThe gallery needs ${volunteers === 1 ? 'a volunteer' : `${volunteers} volunteers`} for an extra shift:\n\n${label}\n${when}${note ? `\n\n${note}` : ''}\n\nTo take it, open the portal and go to Shifts: ${c.env.BASE_URL}/roster\n\nThank you.`,
-      { optional: 'one_off' });
-    sent = true;
-  }
+  const { closed, sent } = await createOneOff(c, { label, date: f.date, start: f.start, end: f.end, volunteers, max, note, public: !!f.public, notify: !!f.notify });
   return back(`${label} added for ${prettyDate(f.date, true)}.${sent ? ' Volunteers have been emailed.' : ''}${closed ? ` Note: the gallery is closed that day (${closed}), so the shift won't show until the closure is removed.` : ''}`);
 });
 
@@ -562,6 +530,7 @@ committee.get('/roster/coming-up', async (c) => {
     <CommitteeShell active="Roster" tab="Coming up">
       <h1>Coming up</h1>
       <Flash msg={msg(c)} />
+      {edit(c) ? <a class="btn btn-primary btn-big" style="align-self:flex-start" href="/committee/add">Add to calendar</a> : null}
       <div class="stack">
         {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => {
           const [href, label] = link(x);
@@ -641,8 +610,7 @@ committee.post('/roster/whats-on', async (c) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) return back('Please check the dates.');
   if (to < today(s.gallery.timezone)) return back('That date has already passed.');
   if (daysBetween(from, to) > 92) return back('Please keep a note to 3 months or less.');
-  const r = await c.env.DB.prepare('INSERT INTO day_notes (date_from, date_to, text, created_by) VALUES (?, ?, ?, ?)').bind(from, to, text, me(c).id).run();
-  await audit(c.env.DB, { personId: me(c).id, action: 'roster.whats_on_add', entity: 'day_note', entityId: Number(r.meta.last_row_id), after: { from, to, text } });
+  await createNote(c, { from, to, text });
   return back(`Added: ${text}.`);
 });
 
@@ -793,18 +761,9 @@ committee.post('/alerts/:id/safe', async (c) => {
 
 committee.post('/closures', async (c) => {
   if (!edit(c)) return c.redirect('/committee/roster/closures');
-  const s = c.get('settings');
   const f = await form(c);
   const to = f.to && f.to >= f.from ? f.to : f.from;
-  const r = await c.env.DB.prepare('INSERT INTO closures (date_from, date_to, reason, show_banner, created_by) VALUES (?, ?, ?, ?, ?)').bind(f.from, to, f.reason, f.banner ? 1 : 0, me(c).id).run();
-  await audit(c.env.DB, { personId: me(c).id, action: 'closure.create', entity: 'closure', entityId: r.meta.last_row_id, after: f });
-  if (f.notify) {
-    const rows = (await c.env.DB.prepare('SELECT DISTINCT p.email FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.date BETWEEN ? AND ? AND p.email IS NOT NULL').bind(f.from, to).all<{ email: string }>()).results ?? [];
-    if (rows.length) {
-      const { sendEmail } = await import('../lib/email');
-      await sendEmail(c.env, s, rows.map((r) => r.email), `Gallery closed ${prettyDate(f.from)}${to !== f.from ? ` – ${prettyDate(to)}` : ''}`, `The gallery will be closed: ${f.reason}.\n\nYou don't need to come in for your shift.`, { optional: 'closures' });
-    }
-  }
+  await createClosure(c, { from: f.from, to, reason: f.reason, banner: !!f.banner, notify: !!f.notify, record: f });
   return c.redirect(withMsg('/committee/roster/closures', 'Closure added.'));
 });
 committee.post('/closures/:id/delete', async (c) => {
