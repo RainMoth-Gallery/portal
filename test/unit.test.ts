@@ -11,7 +11,7 @@ import { folderIdFrom, findOrCreate } from '../src/lib/google';
 import { fill } from '../src/lib/email';
 import { appJwt } from '../src/lib/githubapp';
 import { comingUp } from '../src/lib/comingup';
-import { readEvent, writeEvent, checkStep, webAddress, slug, cleanJpeg, hoursForWebsite, type EventData } from '../src/lib/website';
+import { upcomingEvents, readEvent, writeEvent, checkStep, webAddress, slug, cleanJpeg, hoursForWebsite, type EventData } from '../src/lib/website';
 
 describe('money', () => {
   it('parses amounts to cents', () => {
@@ -359,15 +359,66 @@ describe('coming up', () => {
     notes: [{ id: 1, date_from: '2027-01-17', date_to: '2027-01-17', text: 'Pageant in town' }, { id: 2, date_from: '2026-12-01', date_to: '2026-12-02', text: 'Gone' }],
     shifts: [{ id: 3, date: '2027-01-01', start: '15:00', end: '16:00', label: 'Bus group', volunteers: 2, max: null, note: null, public: 0, people: 1 }],
     workshops: [{ id: 4, title: 'Watercolour', date: '2027-01-17', start_time: '13:00', end_time: null, places: 10, booked: 3 }],
+    events: [{ title: 'Exhibition opening night', date: '2027-01-17', startTime: '18:00', endTime: '20:00', type: 'Exhibition opening' }],
   };
   const list = comingUp(rows, '2026-12-29');
 
   it('lists soonest first, keeps what is under way and drops what has finished', () => {
-    expect(list.map((x) => x.title)).toEqual(['Summer break', 'Bus group', 'Watercolour', 'Pageant in town']);
+    expect(list.map((x) => x.title)).toEqual(['Summer break', 'Bus group', 'Watercolour', 'Exhibition opening night', 'Pageant in town']);
   });
   it('describes shifts and workshops', () => {
     expect(list[1].detail).toContain('1 of 2 volunteers');
     expect(list[1].detail).toContain('not on the roster: gallery closed');
     expect(list[2].detail).toContain('3 of 10 booked');
+  });
+  it('includes website events', () => {
+    expect(list[3]).toMatchObject({ kind: 'event', from: '2027-01-17', start: '18:00' });
+    expect(list[3].detail).toContain('Exhibition opening');
+  });
+});
+
+describe('coming up: reading website events', () => {
+  const s = { ...DEFAULTS, website: { ...DEFAULTS.website, repo: 'owner/site', branch: 'main' } };
+  const event = (title: string, date: string, extra = '') => `---\ntitle: "${title}"\ndate: ${date}\nstartTime: "9:00"\n${extra}---\n`;
+  const folder = (files: Record<string, string>) => ({ data: { repository: { ref: { name: 'main' }, object: { entries: Object.entries(files).map(([name, text]) => ({ name, object: { text } })) } } } });
+  async function env() {
+    // @ts-expect-error node types aren't installed; the tests run in Node
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    return { GITHUB_APP_ID: '1', GITHUB_APP_KEY: privateKey } as any;
+  }
+  const github = (graphql: () => Promise<Response>) => vi.fn(async (url: string) =>
+    url.endsWith('/installation') ? new Response('{"id":1}')
+    : url.endsWith('/access_tokens') ? new Response('{"token":"t","expires_at":"2000-01-01T00:00:00Z"}')
+    : graphql());
+
+  it('keeps published events from today on, in one request for the files', async () => {
+    const fetchMock = github(async () => new Response(JSON.stringify(folder({
+      // Named for an earlier date than it is now on: the date inside the file counts.
+      '2026-01-01-moved.md': event('Moved', '2027-02-01'),
+      '2026-12-29-today.md': event('Today', '2026-12-29'),
+      '2026-12-01-old.md': event('Old', '2026-12-01'),
+      '2027-03-01-draft.md': event('Draft', '2027-03-01', 'draft: true\n'),
+      'sample-x.md': event('Sample', '2027-03-01'),
+    }))));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const found = await upcomingEvents(await env(), s, '2026-12-29');
+      expect(found.map((e) => e.title)).toEqual(['Moved', 'Today']);
+      expect(found[0].startTime).toBe('09:00');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('fails rather than showing nothing when the website can’t be read', async () => {
+    const e = await env();
+    try {
+      vi.stubGlobal('fetch', github(async () => { throw new Error('offline'); }));
+      await expect(upcomingEvents(e, s, '2026-12-29')).rejects.toThrow();
+      vi.stubGlobal('fetch', github(async () => new Response('{"data":{"repository":{"ref":null,"object":null}}}')));
+      await expect(upcomingEvents(e, s, '2026-12-29')).rejects.toThrow();
+      vi.stubGlobal('fetch', github(() => new Promise<Response>(() => {})));
+      await expect(upcomingEvents(e, s, '2026-12-29', 20)).rejects.toThrow('too long');
+      await expect(upcomingEvents({} as any, s, '2026-12-29')).rejects.toThrow('connected');
+    } finally { vi.unstubAllGlobals(); }
   });
 });

@@ -3,7 +3,7 @@ import { Document, parseDocument, Scalar, isMap } from 'yaml';
 import type { Bindings } from '../env';
 import type { Settings } from './defaults';
 import { prettyDate, today } from './time';
-import { readFile, saveFiles, websiteConnected, checkConnection } from './github';
+import { readFile, readFolder, saveFiles, websiteConnected, checkConnection } from './github';
 
 export const EVENTS_DIR = 'src/content/events';
 export const HOURS_FILE = 'src/data/portal-hours.json';
@@ -43,6 +43,16 @@ export function writeEvent(before: string | null, e: EventData): string {
   }
   if (!doc.has('draft')) doc.set('draft', false);
   return `---\n${doc.toString({ lineWidth: 0 })}---\n${m?.[2] ?? ''}`;
+}
+
+/** Events on the website from today on. Throws if the website can't be read, or takes too long. */
+export async function upcomingEvents(env: Bindings, s: Settings, now: string, waitMs = 5000): Promise<EventData[]> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The website took too long to answer')), waitMs); });
+  const files = await Promise.race([readFolder(env, s, EVENTS_DIR), late]).finally(() => clearTimeout(timer));
+  return files
+    .filter((f) => f.name.endsWith('.md') && !f.name.startsWith('sample-'))
+    .flatMap((f) => { const e = readEvent(f.text); return e && !e.draft && e.date >= now ? [e] : []; });
 }
 
 const realDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
