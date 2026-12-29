@@ -563,21 +563,22 @@ committee.get('/roster/coming-up', async (c) => {
       <h1>Coming up</h1>
       <Flash msg={msg(c)} />
       <p class="muted">Closures, What's on notes, one-off shifts and workshops, soonest first. Website events are not listed here yet.</p>
-      <section class="box">
+      <div class="stack">
         {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => {
           const [href, label] = link(x);
           return (
-            <div class="row card">
-              <Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill>
-              <span class="grow">
-                <b>{x.title}</b><br />
-                <small>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}{x.detail ? ` · ${x.detail}` : ''}</small>
-              </span>
-              <a class="btn btn-sm" href={href} aria-label={`${label}: ${x.title}`}>{label}</a>
+            <div class="card stack" style="gap:6px">
+              <div class="row" style="justify-content:space-between">
+                <Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill>
+                <a class="btn btn-sm" href={href} aria-label={`${label}: ${x.title}`}>{label}</a>
+              </div>
+              <b>{x.title}</b>
+              <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
+              {x.detail ? <small class="muted">{x.detail}</small> : null}
             </div>
           );
         })}
-      </section>
+      </div>
     </CommitteeShell>
   ));
 });
