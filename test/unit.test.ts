@@ -9,6 +9,8 @@ import { draftTotal, amountDue } from '../src/routes/sales';
 import { toCsv } from '../src/routes/committee';
 import { folderIdFrom, findOrCreate } from '../src/lib/google';
 import { fill } from '../src/lib/email';
+import { appJwt } from '../src/lib/githubapp';
+import { readEvent, writeEvent, checkStep, webAddress, slug, cleanJpeg, hoursForWebsite, type EventData } from '../src/lib/website';
 
 describe('money', () => {
   it('parses amounts to cents', () => {
@@ -290,5 +292,62 @@ describe('sessionSecret', () => {
     expect(sessionSecret({ DEMO_MODE: 'true' })).toBe('dev-secret');
     expect(() => sessionSecret({})).toThrow();
     expect(() => sessionSecret({ DEMO_MODE: 'false' })).toThrow();
+  });
+});
+
+describe('website', () => {
+  const file = '---\ntitle: Old & new\ntype: Market\ndate: 2027-03-01\nstartTime: 11:00\nsummary: Long text that\n  runs over two lines.\nextra: keep me\ndraft: false\n---\nBody stays\n';
+  const e: EventData = { title: 'No', type: 'Other', date: '2027-02-14', startTime: '10:00', endTime: '', price: '', summary: 'He said "hi": #1\nLine two', bookingLink: '', image: '' };
+  it('reads what the admin page writes', () => {
+    expect(readEvent(file)).toMatchObject({ title: 'Old & new', date: '2027-03-01', startTime: '11:00', summary: 'Long text that runs over two lines.', draft: false });
+    expect(readEvent('no front matter')).toBeNull();
+  });
+  it('writes a file that reads back the same and keeps unknown parts', () => {
+    expect(readEvent(writeEvent(null, e))).toEqual({ ...e, draft: false });
+    const out = writeEvent(file, { ...readEvent(file)!, title: '2027-01-01' });
+    expect(out).toContain('extra: keep me');
+    expect(out.endsWith('---\nBody stays\n')).toBe(true);
+    expect(out).toContain('title: "2027-01-01"');
+    expect(readEvent(out)!.title).toBe('2027-01-01');
+  });
+  it('checks answers', () => {
+    expect(checkStep('when', e, '2027-01-01')).toBeNull();
+    expect(checkStep('when', { ...e, date: '2027-02-30' }, '2027-01-01')).toBeTruthy();
+    expect(checkStep('when', { ...e, date: '2026-02-01' }, '2027-01-01')).toBeTruthy();
+    expect(checkStep('when', { ...e, endTime: '09:00' }, '2027-01-01')).toBeTruthy();
+    expect(webAddress('javascript:alert(1)')).toBe(false);
+    expect(webAddress('https://events.humanitix.com/x')).toBe(true);
+    expect(slug('Enchanted Forests & Café’s!')).toBe('enchanted-forests-and-cafes');
+  });
+  it('only takes photos the phone has re-saved', () => {
+    const j = new Uint8Array(200); j.set([0xff, 0xd8, 0xff, 0xe0]);
+    expect(cleanJpeg(j)).toBe(true);
+    j.set([0x45, 0x78, 0x69, 0x66, 0], 6);
+    expect(cleanJpeg(j)).toBe(false);
+    expect(cleanJpeg(new TextEncoder().encode('<svg>'.repeat(50)))).toBe(false);
+  });
+  it('sends hours Monday first, and keeps private closures private', () => {
+    const s = structuredClone(DEFAULTS);
+    const h = hoursForWebsite(s, [{ date_from: '2027-01-05', date_to: '2027-01-05', reason: 'extreme heat.', show_banner: 1 }, { date_from: '2027-01-06', date_to: '2027-01-06', reason: 'secret', show_banner: 0 }], '2027-01-01');
+    expect(h.hours).toHaveLength(7);
+    expect(h.hours[0].day).toBe('Monday');
+    expect(h.closures).toHaveLength(1);
+    expect(h.closures[0].showFrom).toBe('2027-01-02');
+    expect(h.closures[0].message).toContain('(extreme heat).');
+    expect(JSON.stringify(h)).not.toContain('secret');
+  });
+});
+
+describe('github app key', () => {
+  it('signs with the key file GitHub gives, however it was pasted', async () => {
+    // @ts-expect-error node types aren't installed; the tests run in Node
+    const { generateKeyPairSync, createVerify } = await import('node:crypto');
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+    for (const pem of [privateKey, privateKey.replace(/\n/g, ' '), privateKey.replace(/\n/g, '\\n'), `"${privateKey}"`]) {
+      const [h, b, sig] = (await appJwt(' 12345 ', pem)).split('.');
+      expect(createVerify('RSA-SHA256').update(`${h}.${b}`).verify(publicKey, sig, 'base64url')).toBe(true);
+      expect(JSON.parse(Buffer.from(b, 'base64url').toString()).iss).toBe('12345');
+    }
+    await expect(appJwt('1', 'half a key')).rejects.toThrow();
   });
 });

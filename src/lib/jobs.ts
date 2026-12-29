@@ -9,6 +9,7 @@ import { buildRoster, materialiseRegulars, shiftsForDate } from './roster';
 import { sendTemplate, sendEmail, recipientsFor, fill } from './email';
 import { mirrorToSheets, googleConfigured } from './google';
 import { money } from './money';
+import { syncHours, websiteDaily } from './website';
 import { type MemberRow, memberStatus, quote, lapseDate, howToPay, memberEvent } from './membership';
 
 async function once(db: D1Database, key: string): Promise<boolean> {
@@ -178,6 +179,14 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
   if (n.hour >= 2 && (await once(db, `cleanup:${n.date}`))) {
     await cleanup(db, s);
     log.push('cleanup');
+  }
+
+  // Website: opening hours and closures when they change, and a daily check of the key
+  try {
+    if (await syncHours(env, s)) log.push('website hours');
+    if (await once(db, `website:${n.date}`)) await websiteDaily(env, s);
+  } catch (e) {
+    console.error('website failed', e);
   }
 
   // Mirror to Google Sheets every 15 minutes

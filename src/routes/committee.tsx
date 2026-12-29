@@ -10,6 +10,7 @@ import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayNa
 import { money, toCents, artistShare } from '../lib/money';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
+import { websiteProblem } from './website';
 import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
@@ -130,8 +131,10 @@ committee.get('/', async (c) => {
   const payouts = money_ ? await artistPayoutsDue(db) : [];
   const diffs = money_ ? (await db.prepare(`SELECT COUNT(*) AS n FROM shift_logs WHERE ended_at IS NOT NULL AND date >= ? AND (ABS(COALESCE(cash_counted_cents,0) - COALESCE(cash_expected_cents,0)) > 0 OR ABS(COALESCE(eftpos_slip_cents,0) - COALESCE(eftpos_expected_cents,0)) > 0)`).bind(addDays(now, -14)).first<{ n: number }>())?.n ?? 0 : 0;
   const wwccDue = can(c, 'registers') ? (await db.prepare(`SELECT COUNT(*) AS n FROM wwcc w JOIN people p ON p.id = w.person_id WHERE p.active = 1 AND w.reverify_by IS NOT NULL AND w.reverify_by < ?`).bind(addDays(now, 60)).first<{ n: number }>())?.n ?? 0 : 0;
+  const web = can(c, 'committee.edit') || can(c, 'website.publish') ? (await db.prepare(`SELECT w.id, w.title, w.action, p.name FROM website_changes w LEFT JOIN people p ON p.id = w.created_by WHERE w.status = 'waiting' ORDER BY w.updated_at`).all<any>()).results ?? [] : [];
+  const webProblem = can(c, 'settings.edit') ? await websiteProblem(db) : null;
   const msgs = (await db.prepare(`SELECT COUNT(*) AS n FROM messages m WHERE m.audience = 'committee' AND m.deleted_at IS NULL AND m.done_at IS NULL AND m.author_id != ? AND NOT EXISTS (SELECT 1 FROM message_reads r WHERE r.message_id = m.id AND r.person_id = ?)`).bind(me(c).id, me(c).id).first<{ n: number }>())?.n ?? 0;
-  const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + (openSlots.length ? 1 : 0) + (msgs ? 1 : 0);
+  const total = alerts.length + reports.length + apps + waitingMembers.length + pending.length + payouts.length + diffs + wwccDue + web.length + (webProblem ? 1 : 0) + (openSlots.length ? 1 : 0) + (msgs ? 1 : 0);
   const here = '/committee';
   return render(c, 'To do', (
     <CommitteeShell active="To do">
@@ -153,6 +156,10 @@ committee.get('/', async (c) => {
             </Todo>
           ) : null}
           {msgs ? <Todo title={`${msgs} new message${msgs === 1 ? '' : 's'} to the committee`}><a class="btn btn-sm" href="/committee/messages">Read</a></Todo> : null}
+          {web.map((x: any) => (
+            <Todo title={`Website: ${x.name ?? 'Someone'} wants to ${x.action === 'add' ? 'add' : x.action === 'edit' ? 'change' : 'remove'} “${x.title}”`} detail="Nothing changes on the website until you say so."><a class="btn btn-sm" href={`/website/change/${x.id}`}>Look at it</a></Todo>
+          ))}
+          {webProblem ? <Todo urgent title={webProblem}><a class="btn btn-sm" href="/committee/settings/website">Open</a></Todo> : null}
           {waitingMembers.length ? (
             <Todo title={`${waitingMembers.length} membership application${waitingMembers.length === 1 ? '' : 's'} waiting for a committee decision`} detail={waitingMembers.slice(0, 4).map((m: any) => m.name).join(', ')}>
               <a class="btn btn-sm" href="/committee/members">Record decisions</a>

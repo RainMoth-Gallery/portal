@@ -42,5 +42,6 @@
   // Secrets (never committed) — set with `npx wrangler secret put NAME`:
   //   SESSION_SECRET, BANK_ENC_KEY, RESEND_API_KEY,
   //   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REFRESH_TOKEN,
+  //   GITHUB_APP_ID, GITHUB_APP_KEY (the gallery's GitHub App, lets the portal update rainmoth.org),
   //   TURNSTILE_SECRET (optional: spam check on /join and the website's application form)
 }
