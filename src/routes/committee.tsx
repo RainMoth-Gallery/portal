@@ -443,8 +443,8 @@ committee.get('/roster/one-off', async (c) => {
             <label class="field">Name<input name="label" required maxlength={60} placeholder="e.g. Late night shopping, Bus group from Renmark" /></label>
             <div class="grid3" style="align-items:end">
               <label class="field">Date<input type="date" name="date" required min={now} value={now} /></label>
-              <label class="field">Start<input type="time" name="start" required step={900} /></label>
-              <label class="field">Finish<input type="time" name="end" required step={900} /></label>
+              <label class="field">Start<input type="time" name="start" required /></label>
+              <label class="field">Finish<input type="time" name="end" required /></label>
             </div>
             <div class="grid3" style="align-items:end">
               <label class="field">Volunteers needed<input type="number" name="volunteers" min={1} max={6} value={2} required /></label>

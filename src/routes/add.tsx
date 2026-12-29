@@ -134,8 +134,8 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
     return (
       <Question a={a} step={step} title="What time?">
         <div class="grid2">
-          <label class="field">Start<input type="time" name="start" required step={900} value={a.start} /></label>
-          <label class="field">Finish<input type="time" name="end" required step={900} value={a.end} /></label>
+          <label class="field">Start<input type="time" name="start" required value={a.start} /></label>
+          <label class="field">Finish<input type="time" name="end" required value={a.end} /></label>
         </div>
         <Next />
         <button class="btn btn-big btn-block" name="notime" value="1" formnovalidate>No set time</button>
@@ -182,8 +182,8 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
       <Question a={a} step={step} title={hours.outside ? `${hours.outside} Who will be there?` : 'Extra volunteers'}>
         {listed ? null : (
           <div class="grid2">
-            <label class="field">From<input type="time" name="from" required step={900} value={from} /></label>
-            <label class="field">To<input type="time" name="to" required step={900} value={to} /></label>
+            <label class="field">From<input type="time" name="from" required value={from} /></label>
+            <label class="field">To<input type="time" name="to" required value={to} /></label>
           </div>
         )}
         <div class="grid2">
