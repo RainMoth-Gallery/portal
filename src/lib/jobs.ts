@@ -70,11 +70,14 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
     const [day] = await buildRoster(db, s, tomorrow, tomorrow);
     const empty = (day?.slots ?? []).filter((x) => x.open > 0);
     if (empty.length) {
+      // One email listing every empty shift: one each would all carry the same subject and look like duplicates.
+      const times = empty.map((x) => `${prettyTime(x.start)}–${prettyTime(x.end)}`);
+      const last = times.pop()!;
+      const shift = `${prettyDate(tomorrow, true)}, ${times.length ? `${times.join(', ')} and ${last}` : last}`;
+      const take = (slot: string) => link(`/roster/take?date=${tomorrow}&slot=${slot}`);
+      const links = empty.length === 1 ? take(empty[0].slot) : empty.map((x) => `\n${prettyTime(x.start)}–${prettyTime(x.end)}: ${take(x.slot)}`).join('');
       const people = await allVolunteerEmails(db);
-      for (const x of empty) {
-        const shift = `${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}`;
-        await sendTemplate(env, s, people.map((p) => p.email), 'urgent', { when: `tomorrow (${prettyDate(tomorrow)})`, shift, link: link(`/roster/take?date=${tomorrow}&slot=${x.slot}`) }, { optional: 'urgent' });
-      }
+      await sendTemplate(env, s, people.map((p) => p.email), 'urgent', { when: `tomorrow (${prettyDate(tomorrow)})`, shift, link: links }, { optional: 'urgent' });
       log.push(`urgent ${empty.length}`);
     }
   }
