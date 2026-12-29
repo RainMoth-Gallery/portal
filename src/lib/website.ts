@@ -8,7 +8,7 @@ import { readFile, saveFiles, websiteConnected, checkConnection } from './github
 export const EVENTS_DIR = 'src/content/events';
 export const HOURS_FILE = 'src/data/portal-hours.json';
 /** Must match the choices in the website's admin page (.pages.yml). */
-export const EVENT_TYPES = ['Exhibition opening', 'Artist talk', 'Demonstration', 'Special event', 'Market', 'Other'];
+export const EVENT_TYPES = ['Exhibition opening', 'Artist talk', 'Workshop', 'Demonstration', 'Special event', 'Market', 'Other'];
 
 export type EventData = { title: string; type: string; date: string; startTime: string; endTime: string; price: string; summary: string; bookingLink: string; image: string };
 export const EMPTY_EVENT: EventData = { title: '', type: '', date: '', startTime: '', endTime: '', price: '', summary: '', bookingLink: '', image: '' };
