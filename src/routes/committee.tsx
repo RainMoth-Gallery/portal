@@ -562,7 +562,6 @@ committee.get('/roster/coming-up', async (c) => {
     <CommitteeShell active="Roster" tab="Coming up">
       <h1>Coming up</h1>
       <Flash msg={msg(c)} />
-      <p class="muted">Closures, What's on notes, one-off shifts and workshops, soonest first. Website events are not listed here yet.</p>
       <div class="stack">
         {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => {
           const [href, label] = link(x);
