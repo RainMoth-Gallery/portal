@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { runJobs } from '../src/lib/jobs';
 import type { Bindings } from '../src/env';
+import { DEFAULTS } from '../src/lib/defaults';
 
 // Just enough of D1 over Node's SQLite, built from the real migrations.
 function testDb() {
@@ -25,8 +26,13 @@ describe('urgent "nobody on tomorrow" email', () => {
   // Wednesday 9 December 2026, 10am in Adelaide. Thursday has a 10–1 and a 1–4 shift.
   const at = new Date('2026-12-08T23:30:00Z');
 
-  async function run(filled: string[] = []) {
+  async function run(filled: string[] = [], needed = 1) {
     const { sqlite, db } = testDb();
+    if (needed !== 1) {
+      const hours = structuredClone(DEFAULTS.hours);
+      for (const day of hours) for (const s of day.shifts) s.volunteers = needed;
+      sqlite.prepare(`INSERT INTO settings (key, value) VALUES ('hours', ?)`).run(JSON.stringify(hours));
+    }
     sqlite.exec(`INSERT INTO people (id, name, email) VALUES (1, 'Test One', 'one@example.org'), (2, 'Test Two', 'two@example.org')`);
     for (const slot of filled) sqlite.prepare(`INSERT INTO shift_signups (date, slot, person_id) VALUES ('2026-12-10', ?, 1)`).run(slot);
     const sent: string[] = [];
@@ -43,6 +49,13 @@ describe('urgent "nobody on tomorrow" email', () => {
     expect(sent[0]).toContain('10am–1pm and 1pm–4pm');
     expect(sent[0]).toContain('/roster/take?date=2026-12-10&slot=am');
     expect(sent[0]).toContain('/roster/take?date=2026-12-10&slot=pm');
+  });
+
+  it('does not call a short-staffed shift urgent', async () => {
+    expect(await run(['am', 'pm'], 2)).toEqual([]);
+    const sent = await run(['am'], 2);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).not.toContain('10am–1pm');
   });
 
   it('names only the empty shift when the other is covered', async () => {

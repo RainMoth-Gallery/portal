@@ -65,10 +65,11 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
 
   const tomorrow = addDays(n.date, 1);
 
-  // Urgent: tomorrow's shifts with nobody (or not enough) rostered
+  // Urgent: tomorrow's shifts with nobody at all rostered. A short-staffed shift can still open, and
+  // calling that urgent too would teach people to ignore these.
   if (n.hour >= s.roster.urgent_email_hour && (await once(db, `urgent:${tomorrow}`))) {
     const [day] = await buildRoster(db, s, tomorrow, tomorrow);
-    const empty = (day?.slots ?? []).filter((x) => x.open > 0);
+    const empty = (day?.slots ?? []).filter((x) => x.open > 0 && !x.people.length);
     if (empty.length) {
       // One email listing every empty shift: one each would all carry the same subject and look like duplicates.
       const times = empty.map((x) => `${prettyTime(x.start)}–${prettyTime(x.end)}`);
