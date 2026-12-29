@@ -8,6 +8,7 @@ import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, re
 import { shiftMax, type Settings } from '../lib/defaults';
 import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday, daysBetween } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
+import { comingUp, type ComingUp, type ComingUpRows } from '../lib/comingup';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { websiteProblem } from './website';
@@ -525,6 +526,60 @@ committee.post('/roster/one-off/:id/delete', async (c) => {
   await db.prepare('DELETE FROM extra_shifts WHERE id = ?').bind(x.id).run();
   await audit(db, { personId: me(c).id, action: 'roster.one_off_remove', entity: 'extra_shift', entityId: x.id, before: { ...x, people: people.map((p) => p.person_id) } });
   return c.redirect(withMsg('/committee/roster/one-off', `${x.label} removed.${people.length ? ` ${people.length === 1 ? 'The person' : `The ${people.length} people`} on it ${people.length === 1 ? 'has' : 'have'} been emailed.` : ''}`));
+});
+
+// ---------- Coming up: closures, notes, one-off shifts and workshops in one list ----------
+const COMING_UP = {
+  closure: { label: 'Closed', color: 'red' },
+  workshop: { label: 'Workshop', color: 'mustard' },
+  shift: { label: 'One-off shift', color: 'olive' },
+  note: { label: "What's on", color: 'grey' },
+} as const;
+
+committee.get('/roster/coming-up', async (c) => {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const now = today(s.gallery.timezone);
+  const [closures, notes, workshops, signups] = await Promise.all([
+    db.prepare('SELECT id, date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ?').bind(now).all<ComingUpRows['closures'][number]>(),
+    db.prepare('SELECT id, date_from, date_to, text FROM day_notes WHERE date_to >= ?').bind(now).all<ComingUpRows['notes'][number]>(),
+    db.prepare('SELECT w.id, w.title, w.date, w.start_time, w.end_time, w.places, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.date >= ?').bind(now).all<ComingUpRows['workshops'][number]>(),
+    db.prepare(`SELECT slot, COUNT(*) n FROM shift_signups WHERE slot LIKE 'x%' AND date >= ? GROUP BY slot`).bind(now).all<{ slot: string; n: number }>(),
+  ]);
+  const people = new Map((signups.results ?? []).map((r) => [r.slot, r.n]));
+  const items = comingUp({
+    closures: closures.results ?? [],
+    notes: notes.results ?? [],
+    workshops: workshops.results ?? [],
+    shifts: s.extras.map((x) => ({ ...x, people: people.get(`x${x.id}`) ?? 0 })),
+  }, now);
+  const link = (x: ComingUp): [string, string] =>
+    x.kind === 'closure' ? ['/committee/roster/closures', 'Closures']
+    : x.kind === 'note' ? ['/committee/roster/whats-on', "What's on"]
+    : x.kind === 'workshop' ? [`/committee/settings/workshops?id=${x.id}`, 'Bookings']
+    : edit(c) ? [shiftUrl(x.from, `x${x.id}`), 'People'] : ['/committee/roster/one-off', 'One-off shifts'];
+  return render(c, 'Coming up', (
+    <CommitteeShell active="Roster" tab="Coming up">
+      <h1>Coming up</h1>
+      <Flash msg={msg(c)} />
+      <p class="muted">Closures, What's on notes, one-off shifts and workshops, soonest first. Website events are not listed here yet.</p>
+      <section class="box">
+        {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => {
+          const [href, label] = link(x);
+          return (
+            <div class="row card">
+              <Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill>
+              <span class="grow">
+                <b>{x.title}</b><br />
+                <small>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}{x.detail ? ` · ${x.detail}` : ''}</small>
+              </span>
+              <a class="btn btn-sm" href={href} aria-label={`${label}: ${x.title}`}>{label}</a>
+            </div>
+          );
+        })}
+      </section>
+    </CommitteeShell>
+  ));
 });
 
 // ---------- What's on: context for a day (Christmas pageant, a workshop) ----------
