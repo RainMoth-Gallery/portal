@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { toCents, money, likelyTendered, artistShare } from '../src/lib/money';
 import { formatCode } from '../src/lib/numbers';
 import { sanitizeHtml, textToHtml } from '../src/lib/sanitize';
@@ -7,7 +7,7 @@ import { shiftsForDate, canDrop, currentSlot } from '../src/lib/roster';
 import { DEFAULTS } from '../src/lib/defaults';
 import { draftTotal, amountDue } from '../src/routes/sales';
 import { toCsv } from '../src/routes/committee';
-import { folderIdFrom } from '../src/lib/google';
+import { folderIdFrom, findOrCreate } from '../src/lib/google';
 import { fill } from '../src/lib/email';
 import { appJwt } from '../src/lib/githubapp';
 import { readEvent, writeEvent, checkStep, webAddress, slug, cleanJpeg, hoursForWebsite, type EventData } from '../src/lib/website';
@@ -220,6 +220,24 @@ describe('security fixes', () => {
       expect(out).not.toMatch(/<script|onerror/i);
     }
     expect(_san('<p>Hello <b>there</b></p>')).toBe('<p>Hello <b>there</b></p>');
+  });
+  it('guide cleaner leaves no unfinished tag behind', () => {
+    for (const bad of ['<img src=x onerror=alert(1) ', '<script', '<!-- <img src=x onerror=alert(1)', '<iframe src=//evil', '</p', '<']) {
+      const out = _san(`<p>hi</p>${bad}`);
+      expect(out.replace('<p>hi</p>', '')).not.toContain('<');
+    }
+    expect(_san('<p>2 < 3</p>')).toBe('<p>2 &lt; 3</p>');
+  });
+  it('escapes backslashes and quotes in Drive searches', async () => {
+    const fetchMock = vi.fn(async (_url: string) => new Response(JSON.stringify({ files: [{ id: 'f1' }] })));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await findOrCreate('token', 'parent', "a\\' or b", 'text/plain');
+      const q = new URL(fetchMock.mock.calls[0][0]).searchParams.get('q');
+      expect(q).toContain("name = 'a\\\\\\' or b' and");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
   it('CSV marks formulas as text', () => {
     expect(_csv([{ name: '=HYPERLINK("x")', n: -5 }])).toContain(`"'=HYPERLINK(""x"")"`);

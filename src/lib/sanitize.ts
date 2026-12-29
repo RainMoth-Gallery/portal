@@ -30,10 +30,16 @@ export function sanitizeHtml(html: string): string {
   let out = html;
   for (let i = 0; i < 10; i++) {
     const next = sanitizeOnce(out);
-    if (next === out) return out;
+    if (next === out) return escapeStrayLt(out);
     out = next;
   }
   return escapeHtml(out);
+}
+
+// A "<" that is not part of a complete tag (e.g. an unfinished "<img ...") is shown as text.
+// Only safe on settled output, where every complete tag has already been rewritten.
+function escapeStrayLt(html: string): string {
+  return html.replace(/(<\/?[a-zA-Z0-9]+[^>]*>)|</g, (_, tag: string | undefined) => tag ?? '&lt;');
 }
 
 function sanitizeOnce(html: string): string {

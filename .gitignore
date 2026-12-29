@@ -3,3 +3,9 @@ node_modules/
 .dev.vars
 *.log
 dist/
+update-log.txt
+
+# AI agent instructions (kept on this PC only)
+AGENTS.md
+CLAUDE.md
+GEMINI.md

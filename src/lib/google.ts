@@ -45,7 +45,7 @@ async function g<T>(token: string, url: string, init: RequestInit = {}): Promise
 
 /** Find a file/folder by name inside a parent folder; create it if missing. Never touches Drive root. */
 export async function findOrCreate(token: string, parentId: string, name: string, mimeType: string): Promise<string> {
-  const q = encodeURIComponent(`name = '${name.replace(/'/g, "\\'")}' and '${parentId}' in parents and mimeType = '${mimeType}' and trashed = false`);
+  const q = encodeURIComponent(`name = '${name.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}' and '${parentId}' in parents and mimeType = '${mimeType}' and trashed = false`);
   const found = await g<{ files: { id: string }[] }>(token, `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id)`);
   if (found.files[0]) return found.files[0].id;
   const created = await g<{ id: string }>(token, 'https://www.googleapis.com/drive/v3/files', {
