@@ -16,12 +16,19 @@ const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, private
 function testDb() {
   const sqlite = new DatabaseSync(':memory:');
   for (const f of readdirSync('migrations').sort()) sqlite.exec(readFileSync(`migrations/${f}`, 'utf8'));
+  // D1 takes numbered parameters (?1, ?2); Node's SQLite wants one value per "?".
+  const prepared = (sql: string, args: any[]) => {
+    const used = [...sql.matchAll(/\?(\d+)/g)].map((m) => args[Number(m[1]) - 1]);
+    const query = sqlite.prepare(used.length ? sql.replace(/\?\d+/g, '?') : sql);
+    return { query, values: used.length ? used : args };
+  };
   const statement = (sql: string, args: any[] = []) => ({
     bind: (...a: any[]) => statement(sql, a),
-    all: async () => ({ results: sqlite.prepare(sql).all(...args) }),
-    first: async () => sqlite.prepare(sql).get(...args) ?? null,
+    all: async () => { const p = prepared(sql, args); return { results: p.query.all(...p.values) }; },
+    first: async () => { const p = prepared(sql, args); return p.query.get(...p.values) ?? null; },
     run: async () => {
-      const r = sqlite.prepare(sql).run(...args);
+      const p = prepared(sql, args);
+      const r = p.query.run(...p.values);
       return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
     },
   });

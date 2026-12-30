@@ -4,7 +4,7 @@ import { Hono, type Context } from 'hono';
 import type { Child } from 'hono/jsx';
 import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
-import { CommitteeShell, Flash, Pill } from '../views/ui';
+import { CommitteeShell, Flash, Pill, Choices } from '../views/ui';
 import { requireSignIn, requirePerm, can } from '../lib/auth';
 import { canEditCalendar } from '../lib/calendar';
 import { priceCents } from '../lib/addflow';
@@ -27,12 +27,12 @@ entries.use('*', requireSignIn, requirePerm('committee.view'));
 
 const Shell = ({ title, back, children }: { title: string; back: [string, string]; children?: Child }) => (
   <CommitteeShell active="Roster" tab="Coming up">
-    <p><a href={back[0]}>‹ {back[1]}</a></p>
+    <div><a class="btn" href={back[0]}><span aria-hidden="true">‹</span> {back[1]}</a></div>
     <h1 style="overflow-wrap:anywhere">{title}</h1>
     {children}
   </CommitteeShell>
 );
-const Facts = ({ rows }: { rows: [string, Child][] }) => <dl class="facts">{rows.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>;
+const Facts = ({ rows }: { rows: [string, Child][] }) => <dl class="facts stacked">{rows.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>;
 const range = (a: string, b: string) => `${prettyDate(a, true)}${b !== a ? ` – ${prettyDate(b, true)}` : ''}`;
 const times = (a: string | null, b: string | null) => (a ? `${prettyTime(a)}${b ? ` – ${prettyTime(b)}` : ''}` : '');
 
@@ -98,33 +98,36 @@ entries.get('/workshop/:id/bookings', async (c) => {
         {w.children ? <Pill color="mustard">Children</Pill> : null}
         <b>{w.bookings.length}{w.places ? ` of ${w.places}` : ''} booked · {here} here</b>
       </div>
+      {edit && !w.cancelled_at ? <a class="btn btn-primary btn-big" href={`${bookingsPath(w.id)}/new`}>Add a booking</a> : null}
       <div class="stack">
         {w.bookings.map((b) => (
-          <div class="card stack" style="gap:6px">
+          <div class="card stack" style="gap:8px">
             <b>{b.name}{b.guardian ? ` (with ${b.guardian})` : ''}</b>
-            {b.phone ? <a href={`tel:${b.phone.replace(/[^+\d]/g, '')}`}>{b.phone}</a> : null}
-            {b.email ? <a href={`mailto:${b.email}`} style="overflow-wrap:anywhere">{b.email}</a> : null}
-            <small class="muted">{b.paid ? 'Paid' : 'Not paid'}{b.photo_consent ? ' · photo consent' : ''}</small>
-            {edit ? (
-              <div class="row">
-                {w.cancelled_at ? null : <form method="post" action={`/committee/entry/booking/${b.id}/here`}><button class={`btn btn-sm ${b.attended ? 'btn-olive' : ''}`} aria-pressed={b.attended ? 'true' : 'false'}>{b.attended ? 'Here ✓' : 'Mark here'}</button></form>}
-                <form method="post" action={`/committee/entry/booking/${b.id}/remove`}><button class="btn btn-sm btn-danger" data-confirm={`Remove ${b.name}?`} data-confirm-yes="Yes, remove">Remove</button></form>
-              </div>
-            ) : null}
+            <span>{b.paid ? 'Paid' : 'Not paid'}{b.photo_consent ? ' · photo consent' : ''}</span>
+            {edit && !w.cancelled_at ? <form method="post" action={`/committee/entry/booking/${b.id}/here`} class="stack"><button class={`btn ${b.attended ? 'btn-olive' : ''}`} aria-pressed={b.attended ? 'true' : 'false'}>{b.attended ? 'Here ✓' : 'Mark here'}</button></form> : null}
+            {b.phone ? <a class="btn" href={`tel:${b.phone.replace(/[^+\d]/g, '')}`}>Ring {b.phone}</a> : null}
+            {b.email ? <a class="btn" href={`mailto:${b.email}`}>Send an email</a> : null}
+            {edit ? <form method="post" action={`/committee/entry/booking/${b.id}/remove`} class="stack"><button class="btn btn-danger" data-confirm={`Remove ${b.name}?`} data-confirm-yes="Yes, remove">Remove booking</button></form> : null}
           </div>
         ))}
       </div>
-      {edit && !w.cancelled_at ? (
-        <form method="post" class="stack card">
-          <h2>Add a booking</h2>
-          <label class="field">Name<input name="name" required autocomplete="off" /></label>
-          <label class="field">Parent or guardian<input name="guardian" autocomplete="off" /></label>
-          <label class="field">Phone<input name="phone" inputmode="tel" autocomplete="off" /></label>
-          <label class="check"><input type="checkbox" name="paid" value="1" />Paid</label>
-          <label class="check"><input type="checkbox" name="photo_consent" value="1" />Photo consent</label>
-          <button class="btn btn-primary">Add booking</button>
-        </form>
-      ) : null}
+    </Shell>
+  ));
+});
+
+entries.get('/workshop/:id/bookings/new', requirePerm('committee.edit'), async (c) => {
+  const w = await loadWorkshop(c.env.DB, Number(c.req.param('id')));
+  if (!w || w.cancelled_at) return gone(c);
+  return render(c, 'Add a booking', (
+    <Shell title="Add a booking" back={[bookingsPath(w.id), 'Back']}>
+      <form method="post" action={bookingsPath(w.id)} class="stack" style="max-width:520px">
+        <label class="field">Name<input name="name" required autocomplete="off" /></label>
+        {w.children ? <label class="field">Parent or guardian<input name="guardian" autocomplete="off" /></label> : null}
+        <label class="field">Phone<input name="phone" inputmode="tel" autocomplete="off" /></label>
+        <label class="check tap"><input type="checkbox" name="paid" value="1" />Paid</label>
+        <label class="check tap"><input type="checkbox" name="photo_consent" value="1" />Photo consent</label>
+        <button class="btn btn-primary btn-big">Add booking</button>
+      </form>
     </Shell>
   ));
 });
@@ -175,7 +178,7 @@ entries.post('/event/:id/publish', async (c) => {
 });
 
 const LABEL: Record<Kind, [string, 'dark' | 'red' | 'mustard' | 'olive' | 'grey']> = {
-  event: ['Event', 'dark'], closure: ['Closed', 'red'], workshop: ['Workshop', 'mustard'], shift: ['One-off shift', 'olive'], note: ['What’s on', 'grey'],
+  event: ['Event', 'dark'], closure: ['Closed', 'red'], workshop: ['Workshop', 'mustard'], shift: ['Extra shift', 'olive'], note: ['What’s on', 'grey'],
 };
 
 entries.get('/:kind/:id', async (c) => {
@@ -216,9 +219,9 @@ entries.get('/:kind/:id', async (c) => {
       {image ? <img src={image} alt="" style="max-width:100%;max-height:240px;object-fit:contain;align-self:flex-start;border-radius:12px" /> : null}
       <Facts rows={rows} />
       <div class="stack" style="max-width:420px">
-        {(web?.state === 'pending' || leaving) && canPublish(c) ? <form method="post" action={`/committee/entry/event/${e.id}/publish`}><button class="btn btn-primary btn-big btn-block">Try again</button></form> : null}
+        {(web?.state === 'pending' || leaving) && canPublish(c) ? <form method="post" action={`/committee/entry/event/${e.id}/publish`}><button class="btn btn-primary btn-big btn-block">{leaving ? 'Take off website' : 'Put on website'}</button></form> : null}
         {w ? <a class="btn btn-big" href={bookingsPath(w.id)}>Bookings</a> : null}
-        {x && canEditCalendar(c) && !leaving ? <a class="btn btn-big" href={`/committee/roster/shift?date=${x.date}&slot=x${x.id}`}>People</a> : null}
+        {x && canEditCalendar(c) && !leaving ? <a class="btn btn-big" href={`/committee/roster/shift?date=${x.date}&slot=x${x.id}`}>People on the shift</a> : null}
         {canChange(c, e) && !leaving ? (
           <>
             <a class="btn btn-big" href={`${path(e.kind, e.id)}/change`}>Change</a>
@@ -246,68 +249,102 @@ function current(e: Entry): Values {
   };
 }
 
-function changeForm(c: C, e: Entry, v: Values, error: string | null) {
+type Field = 'name' | 'date' | 'time' | 'type' | 'about' | 'photo' | 'price' | 'places' | 'shift' | 'volunteers' | 'note' | 'website' | 'banner';
+/** The answers each question sets. */
+const ASKS: Record<Field, (keyof Values)[]> = {
+  name: ['name'], date: ['date', 'last'], time: ['start', 'end'], type: ['type'], about: ['about'], photo: ['nophoto'], price: ['price'],
+  places: ['places', 'kids'], shift: ['from', 'to'], volunteers: ['volunteers', 'max'], note: ['note'], website: ['public'], banner: ['banner'],
+};
+/** The questions that change what the website says. */
+const ON_WEBSITE: Field[] = ['name', 'date', 'time', 'type', 'about', 'photo', 'price'];
+const page = (e: Entry) => (e.web && e.web.state !== 'off' ? e.web.data : null);
+const imageUrl = (c: C, image: string) => (image.startsWith('/') ? c.get('settings').gallery.website + image : image);
+
+/** What can be changed about this entry, with what each says now. */
+function fields(e: Entry): [Field, string, string][] {
+  const v = current(e);
+  const d = page(e);
+  const out: [Field, string, string][] = [['name', 'Name', e.title], ['date', 'Date', range(e.date, e.last)]];
+  if (d || e.workshop) out.push(['time', 'Time', times(v.start ?? null, v.end ?? null) || 'Not set']);
+  if (d) out.push(['type', 'Kind of event', d.type], ['about', 'Description', d.summary], ['photo', 'Photo', d.image ? 'Has a photo' : 'No photo']);
+  if (d || e.workshop) out.push(['price', 'Price', v.price ? (v.price === '0' ? 'Free' : `$${v.price}`) : d?.price || 'Not set']);
+  if (e.workshop) out.push(['places', 'Places', `${v.places || 'No limit'}${v.kids ? ', children' : ''}`]);
+  if (e.shift) out.push(['shift', 'Shift times', times(e.shift.start, e.shift.end)], ['volunteers', 'Volunteers', String(e.shift.volunteers)], ['note', 'Note for volunteers', e.shift.note || 'None']);
+  if (e.kind === 'shift') out.push(['website', 'On the website', e.shift?.public ? 'Extra opening' : 'No']);
+  if (e.closure) out.push(['banner', 'Website banner', e.closure.show_banner ? 'Yes' : 'No']);
+  return out;
+}
+
+/** Who would be emailed by changing this, as the label on its tick box. */
+function emailLabel(e: Entry, field: Field): string | null {
+  if (e.closure) return field === 'date' ? 'Email rostered volunteers' : null;
+  const booked = field === 'date' || field === 'time' ? e.workshop?.bookings.filter((b) => b.email).length ?? 0 : 0;
+  const rostered = field === 'date' || field === 'shift' ? e.shift?.on.filter((p) => p.email).length ?? 0 : 0;
+  const n = booked + rostered;
+  return n ? `Email ${n} ${n === 1 ? 'person' : 'people'}` : null;
+}
+
+function questionPage(c: C, e: Entry, field: Field, v: Values, error: string | null) {
   const ranged = e.kind === 'closure' || e.kind === 'note';
   const now = today(c.get('settings').gallery.timezone);
-  const d = e.web && e.web.state !== 'off' ? e.web.data : null;
-  const image = d?.image ? (d.image.startsWith('/') ? c.get('settings').gallery.website + d.image : d.image) : null;
-  const people = !!(e.shift?.on.length || e.workshop?.bookings.length);
+  const d = page(e);
+  const image = d?.image ? imageUrl(c, d.image) : null;
+  const label = fields(e).find(([k]) => k === field)![1];
+  const email = emailLabel(e, field);
   return render(c, `Change ${e.title}`, (
-    <Shell title="Change" back={[path(e.kind, e.id), 'Back']}>
+    <Shell title={label} back={[`${path(e.kind, e.id)}/change`, 'Back']}>
       <form method="post" enctype="multipart/form-data" class="stack" style="max-width:520px">
-        <label class="field">Name<input name="name" required maxlength={e.shift ? 60 : 120} value={v.name} autocomplete="off" /></label>
-        <label class="field">{ranged ? 'First day' : 'Date'}<input type="date" name="date" required min={e.date < now ? e.date : now} value={v.date} /></label>
-        {ranged ? <label class="field">Last day<input type="date" name="last" required min={now} value={v.last} /></label> : null}
-        {e.web || e.workshop ? (
-          <div class="grid2">
+        {field === 'name' ? <input name="name" required maxlength={e.shift ? 60 : 120} value={v.name} autocomplete="off" aria-label="Name" /> : null}
+        {field === 'date' ? (
+          <>
+            <label class="field">{ranged ? 'First day' : 'Date'}<input type="date" name="date" required min={e.date < now ? e.date : now} value={v.date} /></label>
+            {ranged ? <label class="field">Last day<input type="date" name="last" required min={now} value={v.last} /></label> : null}
+          </>
+        ) : null}
+        {field === 'time' ? (
+          <>
             <label class="field">Start<input type="time" name="start" required={!!e.web} value={v.start} /></label>
             <label class="field">Finish<input type="time" name="end" required={!!e.web} value={v.end} /></label>
-          </div>
-        ) : null}
-        {e.web ? (
-          <>
-            <label class="field">Kind<select name="type" required>{EVENT_TYPES.map((t) => <option selected={t === v.type}>{t}</option>)}</select></label>
-            <label class="field">Description<textarea name="about" rows={5} maxlength={1000} required>{v.about}</textarea></label>
           </>
         ) : null}
-        {e.web || e.workshop ? <label class="field">Price in dollars<input name="price" inputmode="decimal" autocomplete="off" value={v.price} /></label> : null}
-        {e.workshop ? (
+        {field === 'type' ? <Choices name="type" options={EVENT_TYPES} cols={1} selected={v.type} required /> : null}
+        {field === 'about' ? <textarea name="about" rows={8} maxlength={1000} required aria-label="Description">{v.about}</textarea> : null}
+        {field === 'price' ? <label class="field">Dollars<input name="price" inputmode="decimal" autocomplete="off" required value={v.price} /></label> : null}
+        {field === 'places' ? (
           <>
-            <label class="field">Places<input type="number" name="places" min={1} max={500} value={v.places} /></label>
-            <label class="check"><input type="checkbox" name="kids" value="1" checked={!!v.kids} />For children</label>
+            <label class="field">Places<input type="number" name="places" min={1} max={500} required value={v.places} /></label>
+            <label class="check tap"><input type="checkbox" name="kids" value="1" checked={!!v.kids} />For children</label>
           </>
         ) : null}
-        {e.web && d ? (
+        {field === 'photo' ? (
           <>
-            <img id="preview" src={image ?? undefined} hidden={!image} alt="Photo" style="width:100%;max-height:240px;object-fit:contain;border-radius:12px" />
+            <img id="preview" src={image ?? undefined} hidden={!image} alt="Photo" style="width:100%;max-height:320px;object-fit:contain;border-radius:12px" />
             <input type="file" id="file" name="file" accept="image/*" class="visually-hidden" />
-            <label for="file" class="btn">{image ? 'Choose a different photo' : 'Choose a photo'}</label>
+            <label for="file" class="btn btn-big">{image ? 'Choose a different photo' : 'Choose a photo'}</label>
             <p class="notice notice-warn" id="photo-error" role="alert" hidden />
-            {image ? <label class="check"><input type="checkbox" name="nophoto" value="1" checked={!!v.nophoto} />Take the photo off</label> : null}
           </>
         ) : null}
-        {e.shift ? (
+        {field === 'shift' ? (
           <>
-            <div class="grid2">
-              <label class="field">Shift from<input type="time" name="from" required value={v.from} /></label>
-              <label class="field">Shift to<input type="time" name="to" required value={v.to} /></label>
-              <label class="field">Volunteers<input type="number" name="volunteers" min={1} max={6} required value={v.volunteers} /></label>
-              <label class="field">Most allowed<input type="number" name="max" min={1} max={6} value={v.max} /></label>
-            </div>
-            <label class="field">Note for volunteers<textarea name="note" rows={2} maxlength={300}>{v.note}</textarea></label>
+            <label class="field">From<input type="time" name="from" required value={v.from} /></label>
+            <label class="field">To<input type="time" name="to" required value={v.to} /></label>
           </>
         ) : null}
-        {e.kind === 'shift' ? <label class="check"><input type="checkbox" name="public" value="1" checked={!!v.public} />On the website as an extra opening</label> : null}
-        {e.closure ? (
+        {field === 'volunteers' ? (
           <>
-            <label class="check"><input type="checkbox" name="banner" value="1" checked={!!v.banner} />Show a banner on the website</label>
-            <label class="check"><input type="checkbox" name="notify" value="1" checked={!!v.notify} />Email rostered volunteers</label>
+            <label class="field">How many<input type="number" name="volunteers" min={1} max={6} required value={v.volunteers} /></label>
+            <label class="field">Most allowed<input type="number" name="max" min={1} max={6} value={v.max} /></label>
           </>
-        ) : people ? <label class="check"><input type="checkbox" name="notify" value="1" checked={!!v.notify} />Email people affected</label> : null}
+        ) : null}
+        {field === 'note' ? <textarea name="note" rows={4} maxlength={300} aria-label="Note for volunteers">{v.note}</textarea> : null}
+        {field === 'website' ? <label class="check tap"><input type="checkbox" name="public" value="1" checked={!!v.public} />List as an extra opening</label> : null}
+        {field === 'banner' ? <label class="check tap"><input type="checkbox" name="banner" value="1" checked={!!v.banner} />Show a banner on the website</label> : null}
+        {email ? <label class="check tap"><input type="checkbox" name="notify" value="1" checked={!!v.notify} />{email}</label> : null}
         {error ? <div class="notice notice-warn" role="alert">{error}</div> : null}
-        <button class="btn btn-primary btn-big" id="next">Save</button>
+        <button class="btn btn-primary btn-big" id="next">{d && ON_WEBSITE.includes(field) ? 'Save and update website' : 'Save'}</button>
+        {field === 'photo' && image ? <button class="btn btn-big btn-danger" name="nophoto" value="1">Take the photo off</button> : null}
       </form>
-      {e.web && d ? <PhotoShrink /> : null}
+      {field === 'photo' ? <PhotoShrink /> : null}
     </Shell>
   ), error ? 400 : 200);
 }
@@ -316,22 +353,51 @@ entries.get('/:kind/:id/change', async (c) => {
   const e = await find(c);
   if (e instanceof Response) return e;
   if (!canChange(c, e) || e.web?.state === 'leaving') return c.redirect(path(e.kind, e.id));
-  return changeForm(c, e, current(e), null);
+  return render(c, `Change ${e.title}`, (
+    <Shell title="Change what?" back={[path(e.kind, e.id), 'Back']}>
+      <div class="stack" style="max-width:520px">
+        {fields(e).map(([key, label, value]) => (
+          <a class="shift" href={`${path(e.kind, e.id)}/change/${key}`}>
+            <span style="min-width:0"><b>{label}</b><small style="overflow-wrap:anywhere;display:block">{value.length > 80 ? `${value.slice(0, 80)}…` : value}</small></span>
+            <span aria-hidden="true">›</span>
+          </a>
+        ))}
+      </div>
+    </Shell>
+  ));
 });
 
-entries.post('/:kind/:id/change', async (c) => {
+/** The entry and the question in the address. */
+async function question(c: C): Promise<{ e: Entry; field: Field } | Response> {
   const e = await find(c);
   if (e instanceof Response) return e;
-  if (!canChange(c, e) || e.web?.state === 'leaving') return c.redirect(path(e.kind, e.id));
-  const v: Values = await form(c);
-  if (v.name) v.name = v.name.trim();
+  const field = c.req.param('field') as Field;
+  if (!canChange(c, e) || e.web?.state === 'leaving' || !fields(e).some(([k]) => k === field)) return c.redirect(path(e.kind, e.id));
+  return { e, field };
+}
+
+entries.get('/:kind/:id/change/:field', async (c) => {
+  const q = await question(c);
+  return q instanceof Response ? q : questionPage(c, q.e, q.field, current(q.e), null);
+});
+
+entries.post('/:kind/:id/change/:field', async (c) => {
+  const q = await question(c);
+  if (q instanceof Response) return q;
+  const { e, field } = q;
+  const posted: Values = await form(c);
+  // Everything this question doesn't ask stays as it is.
+  const v: Values = current(e);
+  delete v.notify;
+  for (const k of ASKS[field]) v[k] = posted[k];
+  if (posted.notify) v.notify = posted.notify;
   if (v.about) v.about = v.about.replace(/\r\n/g, '\n').slice(0, 1000);
   if (v.note) v.note = v.note.slice(0, 300);
   const cents = v.price ? priceCents(v.price) : null;
   let error = changeProblem(e, v, cents, today(c.get('settings').gallery.timezone));
   let photoKey: string | null = null;
   const file = (await c.req.parseBody()).file;
-  if (!error && e.web && !v.nophoto && file instanceof File && file.size) {
+  if (!error && field === 'photo' && !v.nophoto && file instanceof File && file.size) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     if (bytes.length > MAX_PHOTO || !cleanJpeg(bytes)) error = 'That photo didn’t load properly. Please choose it again.';
     else if (!c.env.UPLOADS) error = 'Photos can’t be saved right now.';
@@ -340,7 +406,7 @@ entries.post('/:kind/:id/change', async (c) => {
       await c.env.UPLOADS.put(photoKey, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
     }
   }
-  if (error) return changeForm(c, e, v, error);
+  if (error) return questionPage(c, e, field, v, error);
   return c.redirect(withMsg(path(e.kind, e.id), await changeEntry(c, e, v, cents, photoKey)));
 });
 

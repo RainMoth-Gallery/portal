@@ -132,8 +132,8 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
     return (
       <Question a={a} step={step} title="Closed until?">
         <label class="field">Last day<input type="date" name="last" required min={a.date} value={a.last ?? a.date} /></label>
-        <label class="check"><input type="checkbox" name="banner" value="1" checked={first || !!a.banner} />Show a banner on the website</label>
-        <label class="check"><input type="checkbox" name="notify" value="1" checked={first || !!a.notify} />Email rostered volunteers</label>
+        <label class="check tap"><input type="checkbox" name="banner" value="1" checked={first || !!a.banner} />Show a banner on the website</label>
+        <label class="check tap"><input type="checkbox" name="notify" value="1" checked={first || !!a.notify} />Email rostered volunteers</label>
         <Next />
       </Question>
     );
@@ -141,7 +141,7 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
   if (step === 'time') {
     return (
       <Question a={a} step={step} title="What time?">
-        <div class="grid2">
+        <div class="stack">
           <label class="field">Start<input type="time" name="start" required value={a.start} /></label>
           <label class="field">Finish<input type="time" name="end" required value={a.end} /></label>
         </div>
@@ -225,7 +225,7 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
     return (
       <Question a={a} step={step} title="How many places?">
         <label class="field">Places<input type="number" name="places" min={1} max={500} required value={a.places ?? String(c.get('settings').workshops.default_places)} /></label>
-        <label class="check"><input type="checkbox" name="kids" value="1" checked={!!a.kids} />For children</label>
+        <label class="check tap"><input type="checkbox" name="kids" value="1" checked={!!a.kids} />For children</label>
         <Next />
       </Question>
     );
@@ -251,23 +251,23 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
     return (
       <Question a={a} step={step} title={hours.outside ? `${hours.outside} Who will be there?` : 'Extra volunteers'}>
         {listed ? null : (
-          <div class="grid2">
+          <div class="stack">
             <label class="field">From<input type="time" name="from" required value={from} /></label>
             <label class="field">To<input type="time" name="to" required value={to} /></label>
           </div>
         )}
-        <div class="grid2">
+        <div class="stack">
           <label class="field">How many<input type="number" name="count" min={1} max={6} required value={a.count ?? '2'} /></label>
           <label class="field">Most allowed<input type="number" name="max" min={1} max={6} value={a.max ?? '3'} /></label>
         </div>
         <details class="card" open={who.length > 0}>
-          <summary><b>Anyone already lined up?</b></summary>
+          <summary class="tap"><b>Anyone already lined up?</b></summary>
           <div class="stack" style="margin-top:12px">
-            {vols.map((v) => <label class="check"><input type="checkbox" name="who" value={String(v.id)} checked={who.includes(v.id)} />{v.name}{v.inducted ? '' : ' (in induction)'}</label>)}
+            {vols.map((v) => <label class="check tap"><input type="checkbox" name="who" value={String(v.id)} checked={who.includes(v.id)} />{v.name}{v.inducted ? '' : ' (in induction)'}</label>)}
           </div>
         </details>
         <label class="field">Note for volunteers (optional)<textarea name="note" rows={2} maxlength={300}>{note}</textarea></label>
-        <label class="check"><input type="checkbox" name="notify" value="1" checked={!a.count || !!a.notify} />Email volunteers</label>
+        <label class="check tap"><input type="checkbox" name="notify" value="1" checked={!a.count || !!a.notify} />Email volunteers</label>
         <button class="btn btn-primary btn-big btn-block" name="vol" value="yes">Next</button>
         {listed ? null : <button class="btn btn-big btn-block" name="vol" value="no" formnovalidate>No extra volunteers</button>}
       </Question>
@@ -330,9 +330,9 @@ async function check(c: C, a: Answers) {
       <input type="hidden" name="token" value={randomToken(12)} />
       <h1>{a.name}</h1>
       <div>{pill}</div>
-      <dl class="facts">{rows.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>
+      <dl class="facts stacked">{rows.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>
       {warning ? <p class="notice notice-warn">{warning}</p> : null}
-      <button class="btn btn-primary btn-big btn-block">Save</button>
+      <button class="btn btn-primary btn-big btn-block">{isEvent(a) ? 'Save and put on website' : 'Save'}</button>
     </form>
   );
 }

@@ -240,6 +240,10 @@ form:has(input[name=how]:checked) .hide-if-how-chosen { display: none !important
 .todo-group { display: flex; flex-direction: column; gap: 8px; }
 .settings-nav .group { font-size: 16px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 10px 0 0; }
 dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 0; } dl.facts dt { color: var(--muted); } dl.facts dd { margin: 0; }
+dl.facts.stacked { grid-template-columns: minmax(0, 1fr); gap: 0; } dl.facts.stacked dd { margin-bottom: 12px; overflow-wrap: anywhere; }
+/* A tick box whose whole row is easy to tap; a fold-out whose heading is */
+.check.tap { min-height: 56px; align-items: center; }
+summary.tap { display: flex; align-items: center; min-height: 56px; }
 @media (max-width: 760px) { .header-search input { width: 100%; } .header-search { flex: 1 1 100%; } .subnav .inner { padding: 0 16px; gap: 0 18px; } }
 .data .pill { white-space: nowrap; }
 
@@ -259,7 +263,7 @@ dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px;
 
 /* ---------- Simple screens: a few big buttons, one job each ---------- */
 small { font-size: 16px; }
-.phone-header .back { width: auto; min-height: 48px; padding: 0 10px; gap: 6px; font-size: 18px; font-weight: 600; white-space: nowrap; align-items: center; }
+.phone-header .back { width: auto; min-height: 56px; padding: 0 10px; gap: 6px; font-size: 18px; font-weight: 600; white-space: nowrap; align-items: center; }
 .home-btn { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 12px; width: 100%; min-height: 72px; padding: 10px 16px; border-radius: 14px; border: 2px solid var(--ink); background: #fff; color: var(--ink); font: 600 21px/1.3 var(--font); text-align: center; text-decoration: none; cursor: pointer; }
 .home-btn.go { background: var(--olive); border-color: var(--olive); color: #fff; }
 .home-btn.attention { background: var(--mustard); border-color: var(--mustard); }

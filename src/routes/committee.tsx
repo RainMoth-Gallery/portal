@@ -408,7 +408,7 @@ const COMING_UP = {
   entry: { label: 'Event', color: 'dark' },
   closure: { label: 'Closed', color: 'red' },
   workshop: { label: 'Workshop', color: 'mustard' },
-  shift: { label: 'One-off shift', color: 'olive' },
+  shift: { label: 'Extra shift', color: 'olive' },
   note: { label: "What's on", color: 'grey' },
   event: { label: 'Website event', color: 'dark' },
 } as const;
@@ -451,18 +451,17 @@ committee.get('/roster/coming-up', async (c) => {
       <div class="stack">
         {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => (
           <div class="card stack" style="gap:6px">
-            <a class="stack" href={link(x)} style="gap:6px;text-decoration:none;color:inherit">
-              <span class="row" style="justify-content:space-between"><Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill><span aria-hidden="true">›</span></span>
-              <b>{x.title}</b>
-              <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
-              {x.detail ? <small class="muted">{x.detail}</small> : null}
-            </a>
+            <div><Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill></div>
+            <b style="overflow-wrap:anywhere">{x.title}</b>
+            <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
+            {x.detail ? <small class="muted">{x.detail}</small> : null}
             {x.entry?.web === 'pending' || x.entry?.web === 'leaving' ? (
               <>
                 <div class="notice notice-warn">{x.entry.web === 'pending' ? 'Not on the website yet' : 'Still on the website'}</div>
-                {canPublish(c) ? <form method="post" action={`/committee/entry/event/${x.id}/publish`}><button class="btn btn-sm btn-primary">Try again</button></form> : null}
+                {canPublish(c) ? <form method="post" action={`/committee/entry/event/${x.id}/publish`} class="stack"><button class="btn">{x.entry.web === 'pending' ? 'Put on website' : 'Take off website'}</button></form> : null}
               </>
             ) : null}
+            <a class="btn" href={link(x)} aria-label={`Open ${x.title}`}>Open</a>
           </div>
         ))}
       </div>

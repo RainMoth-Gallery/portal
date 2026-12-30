@@ -44,7 +44,7 @@ describe('saving a full event', () => {
     expect(t.emails.map((e) => e.to)).toContain('val@example.org');
 
     const html = await (await t.committee.get('/committee/roster/coming-up')).text();
-    expect(html.match(/<b>Clay day<\/b>/g)).toHaveLength(1);
+    expect(html.match(/>Clay day<\/b>/g)).toHaveLength(1);
     expect(html).toContain('0 of 8 booked');
     expect(html).not.toContain('Not on the website yet');
   });
@@ -69,7 +69,7 @@ describe('saving a full event', () => {
     expect(t.rows('SELECT * FROM extra_shifts')).toHaveLength(1);
     let html = await (await t.committee.get('/committee/roster/coming-up')).text();
     expect(html).toContain('Not on the website yet');
-    expect(html).toContain('Try again');
+    expect(html).toContain('Put on website');
 
     t.github.down = false;
     const [entry] = t.rows('SELECT * FROM calendar_entries');
@@ -78,7 +78,7 @@ describe('saving a full event', () => {
     expect(t.github.saves).toBe(1);
     expect(Object.keys(t.github.files)).toHaveLength(1);
     html = await (await t.committee.get('/committee/roster/coming-up')).text();
-    expect(html).not.toContain('Try again');
+    expect(html).not.toContain('Put on website');
   });
 
   it('never publishes twice when the save worked but the answer was lost', async () => {
