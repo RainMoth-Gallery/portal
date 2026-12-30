@@ -65,16 +65,20 @@ export async function runJobs(env: Bindings, at: Date = new Date()): Promise<str
 
   const tomorrow = addDays(n.date, 1);
 
-  // Urgent: tomorrow's shifts with nobody (or not enough) rostered
+  // Urgent: tomorrow's shifts with nobody at all rostered. A short-staffed shift can still open, and
+  // calling that urgent too would teach people to ignore these.
   if (n.hour >= s.roster.urgent_email_hour && (await once(db, `urgent:${tomorrow}`))) {
     const [day] = await buildRoster(db, s, tomorrow, tomorrow);
-    const empty = (day?.slots ?? []).filter((x) => x.open > 0);
+    const empty = (day?.slots ?? []).filter((x) => x.open > 0 && !x.people.length);
     if (empty.length) {
+      // One email listing every empty shift: one each would all carry the same subject and look like duplicates.
+      const times = empty.map((x) => `${prettyTime(x.start)}–${prettyTime(x.end)}`);
+      const last = times.pop()!;
+      const shift = `${prettyDate(tomorrow, true)}, ${times.length ? `${times.join(', ')} and ${last}` : last}`;
+      const take = (slot: string) => link(`/roster/take?date=${tomorrow}&slot=${slot}`);
+      const links = empty.length === 1 ? take(empty[0].slot) : empty.map((x) => `\n${prettyTime(x.start)}–${prettyTime(x.end)}: ${take(x.slot)}`).join('');
       const people = await allVolunteerEmails(db);
-      for (const x of empty) {
-        const shift = `${prettyDate(tomorrow, true)}, ${prettyTime(x.start)}–${prettyTime(x.end)}`;
-        await sendTemplate(env, s, people.map((p) => p.email), 'urgent', { when: `tomorrow (${prettyDate(tomorrow)})`, shift, link: link(`/roster/take?date=${tomorrow}&slot=${x.slot}`) }, { optional: 'urgent' });
-      }
+      await sendTemplate(env, s, people.map((p) => p.email), 'urgent', { when: `tomorrow (${prettyDate(tomorrow)})`, shift, link: links }, { optional: 'urgent' });
       log.push(`urgent ${empty.length}`);
     }
   }

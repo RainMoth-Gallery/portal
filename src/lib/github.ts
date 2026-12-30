@@ -95,6 +95,26 @@ export async function readFile(env: Bindings, s: Settings, path: string, ref = s
   return fromBase64((await ok<{ content: string }>(res)).content);
 }
 
+/** The name and text of every file in a folder, in one request however many there are (a missing folder is empty). */
+export async function readFolder(env: Bindings, s: Settings, dir: string): Promise<{ name: string; text: string }[]> {
+  const [owner, name] = s.website.repo.split('/');
+  const body = {
+    query: 'query($owner:String!,$name:String!,$ref:String!,$dir:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){name} object(expression:$dir){... on Tree{entries{name object{... on Blob{text}}}}}}}',
+    variables: { owner, name, ref: `refs/heads/${s.website.branch}`, dir: `${s.website.branch}:${dir}` },
+  };
+  const ask = async (fresh: boolean) => send(env, '/graphql', await getPass(env, s, fresh), { method: 'POST', body });
+  let res = await ask(false);
+  if (res.status === 401) res = await ask(true); // the pass was cancelled early: get another
+  type Entry = { name: string; object: { text?: string | null } | null };
+  const reply = await ok<{ data?: { repository: { ref: unknown; object: { entries?: Entry[] } | null } | null }; errors?: unknown }>(res);
+  const repo = reply.data?.repository;
+  if (reply.errors || !repo?.ref) {
+    console.error('github folder unreadable', dir, JSON.stringify(reply.errors ?? 'no such branch').slice(0, 500));
+    throw new WebsiteError('The website’s files couldn’t be reached. Please try again in a few minutes.');
+  }
+  return (repo.object?.entries ?? []).flatMap((e) => (typeof e.object?.text === 'string' ? [{ name: e.name, text: e.object.text }] : []));
+}
+
 /** Throws, with what to fix, unless the portal can change the website's files right now. */
 export async function checkConnection(env: Bindings, s: Settings): Promise<void> {
   await getPass(env, s, true);

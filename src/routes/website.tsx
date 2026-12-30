@@ -28,7 +28,7 @@ const MAX_PHOTO = 3 * 1024 * 1024;
 const VERB = { add: 'Add', edit: 'Change', remove: 'Remove' } as const;
 
 const canApprove = (c: C, who?: Person | null) => can(c, 'committee.edit', who) || can(c, 'website.publish', who);
-const canUse = (c: C) => canApprove(c) || can(c, 'website.edit');
+export const canUse = (c: C) => canApprove(c) || can(c, 'website.edit');
 const me = (c: C) => c.get('person')!;
 const answers = (w: Change): EventData => ({ ...EMPTY_EVENT, ...JSON.parse(w.data) });
 const now = (c: C) => today(c.get('settings').gallery.timezone);

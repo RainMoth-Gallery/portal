@@ -1,9 +1,9 @@
-// "Coming up": closures, What's on notes, one-off shifts and workshops in one dated list.
+// "Coming up": closures, What's on notes, one-off shifts, workshops and website events in one dated list.
 import type { ExtraShift } from './defaults';
 import { prettyTime } from './time';
 
 export type ComingUp = {
-  kind: 'closure' | 'note' | 'shift' | 'workshop';
+  kind: 'closure' | 'note' | 'shift' | 'workshop' | 'event';
   id: number;
   from: string;
   to: string;
@@ -17,9 +17,10 @@ export type ComingUpRows = {
   notes: { id: number; date_from: string; date_to: string; text: string }[];
   shifts: (ExtraShift & { people: number })[];
   workshops: { id: number; title: string; date: string; start_time: string | null; end_time: string | null; places: number | null; booked: number }[];
+  events: { title: string; date: string; startTime: string; endTime: string; type: string }[];
 };
 
-const ORDER = { closure: 0, workshop: 1, shift: 2, note: 3 };
+const ORDER = { closure: 0, workshop: 1, event: 2, shift: 3, note: 4 };
 const times = (a: string | null, b: string | null) => (a ? `${prettyTime(a)}${b ? ` – ${prettyTime(b)}` : ''}` : '');
 const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');
 
@@ -36,6 +37,10 @@ export function comingUp(rows: ComingUpRows, now: string): ComingUp[] {
     ...rows.workshops.map((w): ComingUp => ({
       kind: 'workshop', id: w.id, from: w.date, to: w.date, start: w.start_time, title: w.title,
       detail: join(times(w.start_time, w.end_time), `${w.booked}${w.places ? ` of ${w.places}` : ''} booked`),
+    })),
+    ...rows.events.map((e, i): ComingUp => ({
+      kind: 'event', id: i, from: e.date, to: e.date, start: e.startTime || null, title: e.title,
+      detail: join(times(e.startTime, e.endTime), e.type),
     })),
   ];
   return out
