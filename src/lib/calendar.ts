@@ -1,13 +1,13 @@
-// Putting closures, one-off shifts and What's on notes on the calendar. The Roster tabs and
-// "Add to calendar" both save through here, so emails and the change history can't drift apart.
+// Putting closures, one-off shifts and What's on notes on the calendar, and taking them off.
+// Every screen saves through here, so emails and the change history can't drift apart.
 import type { Context } from 'hono';
 import type { AppEnv } from '../env';
-import type { Settings } from './defaults';
+import type { ExtraShift, Settings } from './defaults';
 import { can } from './auth';
 import { audit } from './audit';
 import { sendEmail, recipientsFor } from './email';
-import { closureFor, insertSignupIfRoom, shiftsForDate } from './roster';
-import { prettyDate, prettyTime } from './time';
+import { closureFor, insertSignupIfRoom, removeSignup, shiftsForDate } from './roster';
+import { prettyDate, prettyTime, today } from './time';
 
 type C = Context<AppEnv>;
 type Volunteer = { id: number; name: string; email: string | null };
@@ -98,6 +98,29 @@ export async function createOneOff(c: C, x: OneOff) {
     sent = true;
   }
   return { id, closed, sent, on };
+}
+
+export type OnShift = { id: number; date: string; slot: string; person_id: number; source: string; name: string; email: string | null };
+
+export async function onOneOff(db: D1Database, id: number): Promise<OnShift[]> {
+  return (await db.prepare('SELECT s.id, s.date, s.slot, s.person_id, s.source, p.name, p.email FROM shift_signups s JOIN people p ON p.id = s.person_id WHERE s.slot = ? ORDER BY s.created_at').bind(`x${id}`).all<OnShift>()).results ?? [];
+}
+
+/** Remove a one-off shift. Anyone on it comes off and, if it is still to come, is emailed. */
+export async function removeOneOff(c: C, x: ExtraShift): Promise<OnShift[]> {
+  const s = c.get('settings');
+  const db = c.env.DB;
+  const people = await onOneOff(db, x.id);
+  const when = `${prettyDate(x.date, true)}, ${prettyTime(x.start)} – ${prettyTime(x.end)}`;
+  for (const p of people) {
+    await removeSignup(db, p);
+    if (p.email && x.date >= today(s.gallery.timezone)) {
+      await sendEmail(c.env, s, p.email, `Cancelled: ${x.label}, ${prettyDate(x.date, true)}`, `Hi ${p.name.split(' ')[0]},\n\nThe extra shift "${x.label}" on ${when} has been cancelled. You don't need to come in for it.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts`);
+    }
+  }
+  await db.prepare('DELETE FROM extra_shifts WHERE id = ?').bind(x.id).run();
+  await audit(db, { personId: c.get('person')!.id, action: 'roster.one_off_remove', entity: 'extra_shift', entityId: x.id, before: { ...x, people: people.map((p) => p.person_id) } });
+  return people;
 }
 
 /** Volunteers the committee can put on a shift. */

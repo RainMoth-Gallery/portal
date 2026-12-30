@@ -258,7 +258,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const pending = (() => { try { const v = JSON.parse(draft?.lines ?? '{}'); const lines = Array.isArray(v) ? v : v.lines ?? []; return lines.length ? lines.reduce((t: number, l: any) => t + l.priceCents * l.qty, 0) - (v.voucher?.cents ?? 0) : null; } catch { return null; } })();
     // Shown only on the days they matter.
     const collecting = team.length ? (await db.prepare(`SELECT (SELECT COUNT(*) FROM sale_lines l JOIN sales s ON s.id = l.sale_id WHERE l.red_dot = 1 AND l.collected_at IS NULL AND s.status = 'ok' AND (l.collect_after IS NULL OR l.collect_after <= ?)) + (SELECT COUNT(*) FROM artist_returns WHERE returned_at IS NULL) AS n`).bind(date).first<{ n: number }>())?.n ?? 0 : 0;
-    const workshop = team.length ? await db.prepare('SELECT title FROM workshops WHERE date = ? ORDER BY start_time LIMIT 1').bind(date).first<{ title: string }>() : null;
+    const workshop = team.length ? await db.prepare('SELECT title FROM workshops WHERE cancelled_at IS NULL AND date = ? ORDER BY start_time LIMIT 1').bind(date).first<{ title: string }>() : null;
     const mins = nowParts(s.gallery.timezone).minutes;
     const next = team.length && !day?.closed ? (day?.slots ?? []).find((x) => { const [h, m] = x.start.split(':').map(Number); return h * 60 + m > mins; }) : undefined;
     const newMsgs = unread.length === 1 && team.length === 1 ? <span class="badge">{unread[0].n}</span> : unread.length ? <small>{unread.map((x) => `${first(x.p)} ${x.n} new`).join(', ')}</small> : null;

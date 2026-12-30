@@ -263,7 +263,7 @@ desk.get('/workshops', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
   const date = today(s.gallery.timezone);
-  const ws = (await db.prepare('SELECT * FROM workshops WHERE date >= ? ORDER BY date, start_time LIMIT 5').bind(date).all<any>()).results ?? [];
+  const ws = (await db.prepare('SELECT * FROM workshops WHERE cancelled_at IS NULL AND date >= ? ORDER BY date, start_time LIMIT 5').bind(date).all<any>()).results ?? [];
   const w = ws.find((x: any) => String(x.id) === c.req.query('id')) ?? ws[0];
   const people = w ? (await db.prepare('SELECT * FROM workshop_bookings WHERE workshop_id = ? ORDER BY name').bind(w.id).all<any>()).results ?? [] : [];
   const here = people.filter((p: any) => p.attended).length;

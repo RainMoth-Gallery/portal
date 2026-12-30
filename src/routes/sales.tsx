@@ -76,7 +76,7 @@ sales.get('/', async (c) => {
   const editing = c.req.query('line');
   const notFound = c.req.query('notfound'); // an item number that isn't in the stock list
   const s = c.get('settings');
-  const workshopsOn = await db.prepare('SELECT 1 FROM workshops WHERE date >= ? LIMIT 1').bind(today(s.gallery.timezone)).first();
+  const workshopsOn = await db.prepare('SELECT 1 FROM workshops WHERE cancelled_at IS NULL AND date >= ? LIMIT 1').bind(today(s.gallery.timezone)).first();
   return render(c, 'Sales', (
     <TabletShell homeHref="/desk/sales/leave" title="Sales" right={right(c)}>
       <div class="tablet-body">
@@ -326,7 +326,7 @@ sales.post('/donation', async (c) => {
 sales.get('/workshop', async (c) => {
   const db = c.env.DB;
   const s = c.get('settings');
-  const ws = (await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.date >= ? ORDER BY w.date, w.start_time LIMIT 8`).bind(today(s.gallery.timezone)).all<any>()).results ?? [];
+  const ws = (await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.cancelled_at IS NULL AND w.date >= ? ORDER BY w.date, w.start_time LIMIT 8`).bind(today(s.gallery.timezone)).all<any>()).results ?? [];
   if (!ws.length) return c.redirect(withMsg('/desk/sales', 'No workshops are listed.'));
   const w = ws.find((x: any) => String(x.id) === c.req.query('w')) ?? (ws.length === 1 ? ws[0] : null);
   const when = (x: any) => `${prettyDate(x.date, true)}${x.start_time ? `, ${prettyTime(x.start_time)}` : ''}`;
@@ -381,7 +381,7 @@ sales.post('/workshop', async (c) => {
   const f = await form(c);
   const wid = Number(c.req.query('w'));
   const back = (m: string) => c.redirect(withMsg(`/desk/sales/workshop?w=${wid}`, m));
-  const w = await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE id = ?`).bind(wid).first<any>();
+  const w = await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE cancelled_at IS NULL AND id = ?`).bind(wid).first<any>();
   if (!w) return c.redirect('/desk/sales/workshop');
   const price = toCents(f.price);
   if (price == null || price < 0) return back('Check the price.');
