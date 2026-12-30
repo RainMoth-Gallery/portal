@@ -17,17 +17,17 @@ import { listFiles, readFile, saveFiles, websiteConnected, WebsiteError, type Fi
 import { EVENTS_DIR, EVENT_TYPES, EMPTY_EVENT, checkStep, cleanJpeg, getState, readEvent, slug, writeEvent, type EventData, type Step } from '../lib/website';
 
 type C = Context<AppEnv>;
-type Change = {
+export type Change = {
   id: number; action: 'add' | 'edit' | 'remove'; status: 'draft' | 'waiting' | 'publishing' | 'published' | 'declined' | 'undone';
   title: string; data: string; rev: number; path: string | null; before_text: string | null; after_text: string | null;
   photo_key: string | null; image_path: string | null; note: string | null; created_by: number | null; updated_at: string; decided_at: string | null; author?: string | null;
 };
 
 const STEPS: Step[] = ['title', 'type', 'when', 'about', 'cost', 'photo'];
-const MAX_PHOTO = 3 * 1024 * 1024;
+export const MAX_PHOTO = 3 * 1024 * 1024;
 const VERB = { add: 'Add', edit: 'Change', remove: 'Remove' } as const;
 
-const canApprove = (c: C, who?: Person | null) => can(c, 'committee.edit', who) || can(c, 'website.publish', who);
+export const canApprove = (c: C, who?: Person | null) => can(c, 'committee.edit', who) || can(c, 'website.publish', who);
 export const canUse = (c: C) => canApprove(c) || can(c, 'website.edit');
 const me = (c: C) => c.get('person')!;
 const answers = (w: Change): EventData => ({ ...EMPTY_EVENT, ...JSON.parse(w.data) });
@@ -179,7 +179,7 @@ const Question: FC<{ step: Step; e: EventData; w?: Change; error?: string | null
 };
 
 /** Shrinks the photo on the phone before it is sent. Re-saving it also removes where it was taken. */
-const PhotoShrink: FC = () => raw(`<script>(function(){var i=document.getElementById('file'),p=document.getElementById('preview'),n=document.getElementById('next'),x=document.getElementById('photo-error'),t=n.textContent;
+export const PhotoShrink: FC = () => raw(`<script>(function(){var i=document.getElementById('file'),p=document.getElementById('preview'),n=document.getElementById('next'),x=document.getElementById('photo-error'),t=n.textContent;
 i.addEventListener('change',function(){var f=i.files&&i.files[0];if(!f)return;x.hidden=true;n.disabled=true;n.textContent='Getting the photo ready';
 var u=URL.createObjectURL(f),m=new Image();
 m.onload=function(){var k=Math.min(1,1800/Math.max(m.naturalWidth,m.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(m.naturalWidth*k));c.height=Math.max(1,Math.round(m.naturalHeight*k));var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(m,0,0,c.width,c.height);
@@ -354,25 +354,39 @@ async function tellAuthor(c: C, w: Change, subject: string, text: string) {
 
 website.post('/change/:id/publish', async (c) => {
   const w = await load(c);
-  // "Publishing" for over 2 minutes means the last try was cut off, so it can be tried again.
-  const stuck = w?.status === 'publishing' && w.updated_at < new Date(Date.now() - 120000).toISOString().replace('T', ' ').slice(0, 19);
-  if (!w || !canApprove(c) || !(editable(w) || stuck)) return gone(c);
+  if (!w || !canApprove(c) || !(editable(w) || stuck(w))) return gone(c);
   const here = `/website/change/${w.id}`;
   if (Number((await form(c)).rev) !== w.rev) return c.redirect(withMsg(here, 'This was changed after you opened it. Please look again.'));
+  if (w.action !== 'remove' && STEPS.some((x) => checkStep(x, answers(w), now(c)))) return c.redirect(here);
+  const error = await publishChange(c, w);
+  return c.redirect(withMsg(here, error ? `Not saved. ${error}` : 'Saved. The website updates in a few minutes.'));
+});
+
+/** "Publishing" for over 2 minutes means the last try was cut off, so it can be tried again. */
+const stuck = (w: Change) => w.status === 'publishing' && w.updated_at < new Date(Date.now() - 120000).toISOString().replace('T', ' ').slice(0, 19);
+
+/**
+ * Save one change to the website. Returns null when it is there, or what went wrong.
+ * Safe to try again after a failure, even one where the save did reach the website: the file's
+ * name is fixed before the first try, and a file that is already right is left alone.
+ */
+export async function publishChange(c: C, w: Change): Promise<string | null> {
+  const wasStuck = stuck(w);
+  if (!(editable(w) || wasStuck)) return 'That is finished or no longer there.';
   const e = answers(w);
-  if (w.action !== 'remove' && STEPS.some((x) => checkStep(x, e, now(c)))) return c.redirect(here);
+  const wrong = w.action === 'remove' ? undefined : STEPS.map((x) => checkStep(x, e, now(c))).find(Boolean);
+  if (wrong) return wrong;
   const db = c.env.DB;
   const s = c.get('settings');
-  const lock = await db.prepare(`UPDATE website_changes SET status = 'publishing', updated_at = datetime('now') WHERE id = ? AND rev = ? AND status = ?`).bind(w.id, w.rev, w.status).run();
-  if (!lock.meta.changes) return c.redirect(here);
-  let path = w.path;
+  const path = w.path ?? `${EVENTS_DIR}/${e.date}-${slug(e.title)}-${w.id}.md`;
+  const lock = await db.prepare(`UPDATE website_changes SET status = 'publishing', path = ?, updated_at = datetime('now') WHERE id = ? AND rev = ? AND status = ?`).bind(path, w.id, w.rev, w.status).run();
+  if (!lock.meta.changes) return 'This is being saved. Look again in a minute.';
   let after: string | null = null;
   let imagePath: string | null = null;
   try {
     const files: FileChange[] = [];
-    if (w.action === 'remove') files.push({ path: path!, remove: true });
+    if (w.action === 'remove') files.push({ path, remove: true });
     else {
-      path ??= `${EVENTS_DIR}/${e.date}-${slug(e.title)}-${w.id}.md`;
       if (w.photo_key) {
         const obj = await c.env.UPLOADS?.get(w.photo_key);
         if (!obj) throw new WebsiteError('The photo couldn’t be found. Please add it again.');
@@ -384,18 +398,20 @@ website.post('/change/:id/publish', async (c) => {
       after = writeEvent(w.before_text, e);
       files.push({ path, text: after });
     }
+    const there = await readFile(c.env, s, path);
+    // A new event's file is named after this change, so anything already there is our own cut-off try.
     // The website's history is public, so volunteers' names stay out of it. The portal keeps who did what.
-    await saveFiles(c.env, s, `Portal: ${VERB[w.action].toLowerCase()} event (${w.id})`, files, { path: path!, text: w.before_text });
+    if (there !== after) await saveFiles(c.env, s, `Portal: ${VERB[w.action].toLowerCase()} event (${w.id})`, files, { path, text: w.action === 'add' ? there : w.before_text });
   } catch (err) {
-    await db.prepare(`UPDATE website_changes SET status = ? WHERE id = ? AND status = 'publishing'`).bind(stuck ? 'waiting' : w.status, w.id).run();
-    return c.redirect(withMsg(here, `Not saved. ${friendly(err)}`));
+    await db.prepare(`UPDATE website_changes SET status = ? WHERE id = ? AND status = 'publishing'`).bind(wasStuck ? 'waiting' : w.status, w.id).run();
+    return friendly(err);
   }
   await db.prepare(`UPDATE website_changes SET status = 'published', data = ?, path = ?, after_text = ?, image_path = ?, photo_key = NULL, decided_by = ?, decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ?`).bind(JSON.stringify(e), path, after, imagePath, me(c).id, w.id).run();
   if (w.photo_key) await c.env.UPLOADS?.delete(w.photo_key);
   await audit(db, { personId: me(c).id, action: `website.${w.action}`, entity: 'website_change', entityId: w.id, before: w.before_text, after: after ?? 'removed' });
   await tellAuthor(c, w, w.action === 'remove' ? `“${w.title}” is off the website` : `“${w.title}” is on the website`, `The committee said yes. ${w.action === 'remove' ? 'It comes off' : 'It shows on'} the website in a few minutes:\n${s.gallery.website}/whats-on/events/`);
-  return c.redirect(withMsg(here, 'Saved. The website updates in a few minutes.'));
-});
+  return null;
+}
 
 function toBase64(b: Uint8Array): string {
   let out = '';

@@ -46,13 +46,13 @@ export function writeEvent(before: string | null, e: EventData): string {
 }
 
 /** Events on the website from today on. Throws if the website can't be read, or takes too long. */
-export async function upcomingEvents(env: Bindings, s: Settings, now: string, waitMs = 5000): Promise<EventData[]> {
+export async function upcomingEvents(env: Bindings, s: Settings, now: string, waitMs = 5000): Promise<(EventData & { file: string })[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('The website took too long to answer')), waitMs); });
   const files = await Promise.race([readFolder(env, s, EVENTS_DIR), late]).finally(() => clearTimeout(timer));
   return files
     .filter((f) => f.name.endsWith('.md') && !f.name.startsWith('sample-'))
-    .flatMap((f) => { const e = readEvent(f.text); return e && !e.draft && e.date >= now ? [e] : []; });
+    .flatMap((f) => { const e = readEvent(f.text); return e && !e.draft && e.date >= now ? [{ ...e, file: f.name }] : []; });
 }
 
 const realDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
@@ -158,10 +158,17 @@ export async function syncHours(env: Bindings, s: Settings): Promise<boolean> {
 /** Once a day: check the portal can still reach the website, and clear out things nobody finished. */
 export async function websiteDaily(env: Bindings, s: Settings) {
   const db = env.DB;
-  const old = (await db.prepare(`SELECT id, photo_key FROM website_changes WHERE status = 'draft' AND updated_at < datetime('now', '-60 days')`).all<{ id: number; photo_key: string | null }>()).results ?? [];
+  const old = (await db.prepare(`SELECT id, photo_key FROM website_changes WHERE status = 'draft' AND updated_at < datetime('now', '-60 days') AND id NOT IN (SELECT change_id FROM calendar_entries WHERE change_id IS NOT NULL)`).all<{ id: number; photo_key: string | null }>()).results ?? [];
   for (const r of old) {
     if (r.photo_key) await env.UPLOADS?.delete(r.photo_key);
     await db.prepare('DELETE FROM website_changes WHERE id = ?').bind(r.id).run();
+  }
+  // Photos chosen in "Add to calendar" by someone who didn't finish.
+  if (env.UPLOADS) {
+    const waiting = (await env.UPLOADS.list({ prefix: 'website/add-' })).objects.filter((o) => Date.now() - o.uploaded.getTime() > 2 * 86400000);
+    for (const o of waiting) {
+      if (!(await db.prepare('SELECT 1 FROM website_changes WHERE photo_key = ?').bind(o.key).first())) await env.UPLOADS.delete(o.key);
+    }
   }
   if (!websiteConnected(env)) return;
   try {
