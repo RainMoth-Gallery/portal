@@ -11,7 +11,8 @@ import { money, toCents, artistShare } from '../lib/money';
 import { comingUp, type ComingUp, type ComingUpRows } from '../lib/comingup';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
-import { websiteProblem } from './website';
+import { websiteProblem, canUse as canUseWebsite } from './website';
+import { upcomingEvents } from '../lib/website';
 import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
@@ -528,19 +529,22 @@ committee.post('/roster/one-off/:id/delete', async (c) => {
   return c.redirect(withMsg('/committee/roster/one-off', `${x.label} removed.${people.length ? ` ${people.length === 1 ? 'The person' : `The ${people.length} people`} on it ${people.length === 1 ? 'has' : 'have'} been emailed.` : ''}`));
 });
 
-// ---------- Coming up: closures, notes, one-off shifts and workshops in one list ----------
+// ---------- Coming up: closures, notes, one-off shifts, workshops and website events in one list ----------
 const COMING_UP = {
   closure: { label: 'Closed', color: 'red' },
   workshop: { label: 'Workshop', color: 'mustard' },
   shift: { label: 'One-off shift', color: 'olive' },
   note: { label: "What's on", color: 'grey' },
+  event: { label: 'Website event', color: 'dark' },
 } as const;
 
 committee.get('/roster/coming-up', async (c) => {
   const s = c.get('settings');
   const db = c.env.DB;
   const now = today(s.gallery.timezone);
-  const [closures, notes, workshops, signups] = await Promise.all([
+  const [events, closures, notes, workshops, signups] = await Promise.all([
+    // Null when the website can't be read: the rest of the list still shows.
+    upcomingEvents(c.env, s, now).catch((e) => { console.error('coming up: website events', e); return null; }),
     db.prepare('SELECT id, date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ?').bind(now).all<ComingUpRows['closures'][number]>(),
     db.prepare('SELECT id, date_from, date_to, text FROM day_notes WHERE date_to >= ?').bind(now).all<ComingUpRows['notes'][number]>(),
     db.prepare('SELECT w.id, w.title, w.date, w.start_time, w.end_time, w.places, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.date >= ?').bind(now).all<ComingUpRows['workshops'][number]>(),
@@ -548,13 +552,15 @@ committee.get('/roster/coming-up', async (c) => {
   ]);
   const people = new Map((signups.results ?? []).map((r) => [r.slot, r.n]));
   const items = comingUp({
+    events: events ?? [],
     closures: closures.results ?? [],
     notes: notes.results ?? [],
     workshops: workshops.results ?? [],
     shifts: s.extras.map((x) => ({ ...x, people: people.get(`x${x.id}`) ?? 0 })),
   }, now);
-  const link = (x: ComingUp): [string, string] =>
-    x.kind === 'closure' ? ['/committee/roster/closures', 'Closures']
+  const link = (x: ComingUp): [string, string] | null =>
+    x.kind === 'event' ? (canUseWebsite(c) ? ['/website/events', 'Change'] : null)
+    : x.kind === 'closure' ? ['/committee/roster/closures', 'Closures']
     : x.kind === 'note' ? ['/committee/roster/whats-on', "What's on"]
     : x.kind === 'workshop' ? [`/committee/settings/workshops?id=${x.id}`, 'Bookings']
     : edit(c) ? [shiftUrl(x.from, `x${x.id}`), 'People'] : ['/committee/roster/one-off', 'One-off shifts'];
@@ -562,14 +568,15 @@ committee.get('/roster/coming-up', async (c) => {
     <CommitteeShell active="Roster" tab="Coming up">
       <h1>Coming up</h1>
       <Flash msg={msg(c)} />
+      {events ? null : <div class="notice notice-warn">Website events are missing.</div>}
       <div class="stack">
         {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => {
-          const [href, label] = link(x);
+          const to = link(x);
           return (
             <div class="card stack" style="gap:6px">
               <div class="row" style="justify-content:space-between">
                 <Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill>
-                <a class="btn btn-sm" href={href} aria-label={`${label}: ${x.title}`}>{label}</a>
+                {to ? <a class="btn btn-sm" href={to[0]} aria-label={`${to[1]}: ${x.title}`}>{to[1]}</a> : null}
               </div>
               <b>{x.title}</b>
               <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
