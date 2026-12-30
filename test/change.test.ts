@@ -84,6 +84,13 @@ describe('removing a full event', () => {
     expect((await t.committee.get(r.path)).status).toBe(200);
   });
 
+  it('says who will be emailed before anything is removed', async () => {
+    const t = await withEvent();
+    const html = await (await t.committee.get(t.here)).text();
+    expect(html).toContain('1 on the shift will be emailed. 2 booked, 1 paid. 1 booked will be emailed. The event comes off the website.');
+    expect(t.emails).toEqual([]);
+  });
+
   it('remembers to take it off the website if the website can’t be reached', async () => {
     const t = await withEvent();
     t.github.down = true;

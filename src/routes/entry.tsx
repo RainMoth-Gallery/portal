@@ -202,9 +202,11 @@ entries.get('/:kind/:id', async (c) => {
   }
   if (data) rows.push(['Description', <span style="white-space:pre-wrap;overflow-wrap:anywhere">{data.summary}</span>]);
   const paid = w?.bookings.filter((b) => b.paid).length ?? 0;
+  const booked = w && w.date >= today(c.get('settings').gallery.timezone) ? w.bookings.filter((b) => b.email).length : 0;
   const losing = [
     x?.on.length ? `${x.on.length} on the shift will be emailed.` : '',
     w?.bookings.length ? `${w.bookings.length} booked, ${paid} paid.` : '',
+    booked ? `${booked} booked will be emailed.` : '',
     e.closure ? 'The gallery will show as open again.' : '',
     web && web.state !== 'off' ? 'The event comes off the website.' : '',
   ].filter(Boolean).join(' ');
