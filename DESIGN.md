@@ -103,7 +103,7 @@ Add to this list when a new thing gets a name.
 ## Dates, times and money
 
 - Dates: "Wednesday 30 December". In tight lists, "Wed 30 Dec". Add the year only when it is not
-  this year. Never "30/12".
+  this year. Never "30/12" (the phone's own date picker is the exception).
 - Times: "10am to 1pm".
 - Money: "$12.00".
 
