@@ -180,7 +180,7 @@ const Question: FC<{ step: Step; e: EventData; w?: Change; error?: string | null
 
 /** Shrinks the photo on the phone before it is sent. Re-saving it also removes where it was taken. */
 export const PhotoShrink: FC = () => raw(`<script>(function(){var i=document.getElementById('file'),p=document.getElementById('preview'),n=document.getElementById('next'),x=document.getElementById('photo-error'),t=n.textContent;
-i.addEventListener('change',function(){var f=i.files&&i.files[0];if(!f)return;x.hidden=true;n.disabled=true;n.textContent='Getting the photo ready';
+var l=document.querySelector('label[for=file]');i.addEventListener('change',function(){var f=i.files&&i.files[0];if(!f)return;if(l)l.textContent='Choose a different photo';x.hidden=true;n.disabled=true;n.textContent='Getting the photo ready';
 var u=URL.createObjectURL(f),m=new Image();
 m.onload=function(){var k=Math.min(1,1800/Math.max(m.naturalWidth,m.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(m.naturalWidth*k));c.height=Math.max(1,Math.round(m.naturalHeight*k));var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(m,0,0,c.width,c.height);
 c.toBlob(function(b){if(!b)return bad();var d=new DataTransfer();d.items.add(new File([b],'photo.jpg',{type:'image/jpeg'}));i.files=d.files;p.src=URL.createObjectURL(b);p.hidden=false;n.disabled=false;n.textContent=t==='Save'?t:'Use this photo'},'image/jpeg',0.85)};

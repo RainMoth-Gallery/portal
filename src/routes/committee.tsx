@@ -550,7 +550,7 @@ committee.get('/roster/coming-up', async (c) => {
             <div class="card stack" style="gap:6px">
               <div class="row" style="justify-content:space-between">
                 <Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill>
-                {to ? <a class="btn btn-sm" href={to[0]} aria-label={`${to[1]}: ${x.title}`}>{to[1]}</a> : null}
+                {to ? <a class="btn" href={to[0]} aria-label={`${to[1]}: ${x.title}`}>{to[1]}</a> : null}
               </div>
               <b>{x.title}</b>
               <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
@@ -558,9 +558,9 @@ committee.get('/roster/coming-up', async (c) => {
               {x.entry?.web === 'pending' ? <div class="notice notice-warn">Not on the website yet</div> : null}
               {x.entry ? (
                 <div class="row">
-                  {x.entry.web === 'pending' && canPublish(c) ? <form method="post" action={`/committee/entry/${x.id}/publish`}><button class="btn btn-sm btn-primary">Try again</button></form> : null}
-                  {x.entry.workshopId ? <a class="btn btn-sm" href={`/committee/settings/workshops?id=${x.entry.workshopId}`} aria-label={`Bookings: ${x.title}`}>Bookings</a> : null}
-                  {x.entry.shiftId && edit(c) ? <a class="btn btn-sm" href={shiftUrl(x.from, `x${x.entry.shiftId}`)} aria-label={`People: ${x.title}`}>People</a> : null}
+                  {x.entry.web === 'pending' && canPublish(c) ? <form method="post" action={`/committee/entry/${x.id}/publish`}><button class="btn">Put on website</button></form> : null}
+                  {x.entry.workshopId ? <a class="btn" href={`/committee/settings/workshops?id=${x.entry.workshopId}`} aria-label={`Bookings: ${x.title}`}>Bookings</a> : null}
+                  {x.entry.shiftId && edit(c) ? <a class="btn" href={shiftUrl(x.from, `x${x.entry.shiftId}`)} aria-label={`People: ${x.title}`}>People</a> : null}
                 </div>
               ) : null}
             </div>
