@@ -171,3 +171,7 @@ Only the origins listed in **Settings › Website feed** can read the feed from 
 ## Update the website (rainmoth.org)
 `/website` lets website editors add, change and remove events. Their changes wait for the committee (To do); the committee's go straight on. The portal saves the website's own files to GitHub in one commit, and the website rebuilds itself. Settings > Website turns on sending opening hours and closures (`src/data/portal-hours.json` in the website project).
 Signs in as a GitHub App owned by the RainMoth-Gallery organisation (Contents read and write, installed on the website project only). Secrets: `GITHUB_APP_ID`, and `GITHUB_APP_KEY` (the whole .pem file; it does not expire). The website's history is public, so commit messages never carry volunteers' names.
+
+## Design
+
+Follow [DESIGN.md](DESIGN.md) for every screen.
