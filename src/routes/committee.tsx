@@ -6,13 +6,13 @@ import { CommitteeShell, AddForm, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, canManagePerson, canRestorePerson, EVERYDAY_ROLES } from '../lib/auth';
 import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
 import { shiftMax, type Settings } from '../lib/defaults';
-import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday, daysBetween } from '../lib/time';
+import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
 import { comingUp, type ComingUp, type ComingUpRows, type EntryRow } from '../lib/comingup';
-import { canEditCalendar as edit, shiftText, tellPerson, createClosure, createNote, createOneOff, activeVolunteers } from '../lib/calendar';
+import { canEditCalendar as edit, shiftText, tellPerson, activeVolunteers } from '../lib/calendar';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
-import { websiteProblem, canUse as canUseWebsite, canApprove as canPublish } from './website';
+import { websiteProblem, canApprove as canPublish } from './website';
 import { upcomingEvents } from '../lib/website';
 import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { randomDigits, sha256 } from '../lib/crypto';
@@ -254,7 +254,7 @@ committee.get('/roster', async (c) => {
         <RosterStrip c={c} />
         <div class="row">
           <a class="btn btn-primary btn-sm" href="/committee/roster/open">Shifts that need someone</a>
-          <a class="btn btn-sm" href="/committee/roster/closures">Close a day</a>
+          {edit(c) ? <a class="btn btn-sm" href="/committee/add?closed=yes">Close a day</a> : null}
           <a class="btn btn-sm" href="/committee/settings/hours">Opening hours and shifts</a>
           <a class="btn btn-sm" href="/committee/settings/roster">Roster rules</a>
         </div>
@@ -403,106 +403,12 @@ async function removeSignupRegularSkip(db: D1Database, row: OnShift) {
   if (reg) await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
 }
 
-// ---------- One-off shifts (late night shopping, bus groups) ----------
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-committee.get('/roster/one-off', async (c) => {
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const now = today(s.gallery.timezone);
-  const rows = s.extras.filter((x) => x.date >= now);
-  const counts = new Map(((await db.prepare(`SELECT slot, date, COUNT(*) n FROM shift_signups WHERE slot LIKE 'x%' AND date >= ? GROUP BY slot, date`).bind(now).all<{ slot: string; date: string; n: number }>()).results ?? []).map((r) => [`${r.date}|${r.slot}`, r.n]));
-  return render(c, 'One-off shifts', (
-    <CommitteeShell active="Roster" tab="One-off shifts">
-      <h1>One-off shifts</h1>
-      <Flash msg={msg(c)} />
-      <p class="muted">An extra shift on one date, like late night shopping or a bus group. It shows on the roster, volunteers can take it on their phone, and the committee can put people on.</p>
-      <section class="box">
-        <h2>Coming up</h2>
-        {rows.length === 0 ? <p class="muted">No one-off shifts booked.</p> : rows.map((x) => {
-          const n = counts.get(`${x.date}|x${x.id}`) ?? 0;
-          return (
-            <div class="row card">
-              <span class="grow">
-                <b>{x.label}</b><br />
-                <small>{prettyDate(x.date, true)}, {prettyTime(x.start)} – {prettyTime(x.end)} · {n} of {x.volunteers} needed{x.max && x.max > x.volunteers ? ` (up to ${x.max})` : ''}{x.public ? ' · on the website' : ''}</small>
-                {x.note ? <><br /><small class="muted">{x.note}</small></> : null}
-              </span>
-              {edit(c) ? <a class="btn btn-sm" href={shiftUrl(x.date, `x${x.id}`)}>People</a> : null}
-              {edit(c) ? (
-                <form method="post" action={`/committee/roster/one-off/${x.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={`Remove ${x.label}?`} data-confirm-text={'Anyone already on it comes off and is emailed.'} data-confirm-yes="Yes, remove it">Remove</button></form>
-              ) : null}
-            </div>
-          );
-        })}
-        {edit(c) && rows.length ? <p class="small muted">Removing a one-off shift emails anyone who was on it.</p> : null}
-      </section>
-      {edit(c) ? (
-        <section class="box">
-          <h2>Add a one-off shift</h2>
-          <form method="post" action="/committee/roster/one-off" class="stack">
-            <label class="field">Name<input name="label" required maxlength={60} placeholder="e.g. Late night shopping, Bus group from Renmark" /></label>
-            <div class="grid3" style="align-items:end">
-              <label class="field">Date<input type="date" name="date" required min={now} value={now} /></label>
-              <label class="field">Start<input type="time" name="start" required /></label>
-              <label class="field">Finish<input type="time" name="end" required /></label>
-            </div>
-            <div class="grid3" style="align-items:end">
-              <label class="field">Volunteers needed<input type="number" name="volunteers" min={1} max={6} value={2} required /></label>
-              <label class="field">Most allowed<input type="number" name="max" min={1} max={6} value={3} /></label>
-            </div>
-            <label class="field">Note for volunteers (optional)<textarea name="note" rows={2} maxlength={300} placeholder="e.g. Bus of 40 arriving 10:30. Tea and biscuits in the back room."></textarea></label>
-            <label class="check"><input type="checkbox" name="public" value="1" />Show on the website as an extra opening (leave off for private groups)</label>
-            <label class="check"><input type="checkbox" name="notify" value="1" checked />Email volunteers that this shift needs people</label>
-            <div><button class="btn btn-primary">Add one-off shift</button></div>
-          </form>
-        </section>
-      ) : null}
-    </CommitteeShell>
-  ));
-});
-
-committee.post('/roster/one-off', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/roster/one-off');
-  const s = c.get('settings');
-  const f = await form(c);
-  const back = (m: string) => c.redirect(withMsg('/committee/roster/one-off', m));
-  const label = (f.label ?? '').trim().slice(0, 60);
-  const note = (f.note ?? '').trim().slice(0, 300);
-  const volunteers = Math.min(6, Math.max(1, Number(f.volunteers) || 1));
-  const max = Math.min(6, Math.max(volunteers, Number(f.max) || volunteers));
-  if (!label) return back('Please give the shift a name.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date ?? '') || f.date < today(s.gallery.timezone)) return back('Please choose today or a later date.');
-  if (!TIME.test(f.start ?? '') || !TIME.test(f.end ?? '') || f.end <= f.start) return back('Please check the times. The finish must be after the start.');
-  const { closed, sent } = await createOneOff(c, { label, date: f.date, start: f.start, end: f.end, volunteers, max, note, public: !!f.public, notify: !!f.notify });
-  return back(`${label} added for ${prettyDate(f.date, true)}.${sent ? ' Volunteers have been emailed.' : ''}${closed ? ` Note: the gallery is closed that day (${closed}), so the shift won't show until the closure is removed.` : ''}`);
-});
-
-committee.post('/roster/one-off/:id/delete', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/roster/one-off');
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const x = s.extras.find((e) => e.id === Number(c.req.param('id')));
-  if (!x) return c.redirect(withMsg('/committee/roster/one-off', 'That one-off shift has already gone.'));
-  const people = (await (await onShift(db, 's.slot = ? AND s.date = ?', `x${x.id}`, x.date)).all<OnShift>()).results ?? [];
-  const when = `${prettyDate(x.date, true)}, ${prettyTime(x.start)} – ${prettyTime(x.end)}`;
-  for (const p of people) {
-    await removeSignup(db, p);
-    if (p.email && x.date >= today(s.gallery.timezone)) {
-      await sendEmail(c.env, s, p.email, `Cancelled: ${x.label}, ${prettyDate(x.date, true)}`, `Hi ${p.name.split(' ')[0]},\n\nThe extra shift "${x.label}" on ${when} has been cancelled. You don't need to come in for it.\n\nYour shifts: ${c.env.BASE_URL}/my-shifts`);
-    }
-  }
-  await db.prepare('DELETE FROM extra_shifts WHERE id = ?').bind(x.id).run();
-  await audit(db, { personId: me(c).id, action: 'roster.one_off_remove', entity: 'extra_shift', entityId: x.id, before: { ...x, people: people.map((p) => p.person_id) } });
-  return c.redirect(withMsg('/committee/roster/one-off', `${x.label} removed.${people.length ? ` ${people.length === 1 ? 'The person' : `The ${people.length} people`} on it ${people.length === 1 ? 'has' : 'have'} been emailed.` : ''}`));
-});
-
 // ---------- Coming up: closures, notes, one-off shifts, workshops and website events in one list ----------
 const COMING_UP = {
   entry: { label: 'Event', color: 'dark' },
   closure: { label: 'Closed', color: 'red' },
   workshop: { label: 'Workshop', color: 'mustard' },
-  shift: { label: 'One-off shift', color: 'olive' },
+  shift: { label: 'Extra shift', color: 'olive' },
   note: { label: "What's on", color: 'grey' },
   event: { label: 'Website event', color: 'dark' },
 } as const;
@@ -516,7 +422,7 @@ committee.get('/roster/coming-up', async (c) => {
     upcomingEvents(c.env, s, now).catch((e) => { console.error('coming up: website events', e); return null; }),
     db.prepare('SELECT id, date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ?').bind(now).all<ComingUpRows['closures'][number]>(),
     db.prepare('SELECT id, date_from, date_to, text FROM day_notes WHERE date_to >= ?').bind(now).all<ComingUpRows['notes'][number]>(),
-    db.prepare('SELECT w.id, w.title, w.date, w.start_time, w.end_time, w.places, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.date >= ?').bind(now).all<ComingUpRows['workshops'][number]>(),
+    db.prepare('SELECT w.id, w.title, w.date, w.start_time, w.end_time, w.places, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.cancelled_at IS NULL AND w.date >= ?').bind(now).all<ComingUpRows['workshops'][number]>(),
     db.prepare(`SELECT slot, COUNT(*) n FROM shift_signups WHERE slot LIKE 'x%' AND date >= ? GROUP BY slot`).bind(now).all<{ slot: string; n: number }>(),
     db.prepare('SELECT e.id, e.title, e.date, e.start, e."end", e.type, e.change_id, e.workshop_id, e.shift_id, w.status AS web_status, w.action AS web_action, w.path FROM calendar_entries e LEFT JOIN website_changes w ON w.id = e.change_id').all<EntryRow>(),
   ]);
@@ -530,162 +436,41 @@ committee.get('/roster/coming-up', async (c) => {
     workshops: workshops.results ?? [],
     shifts: s.extras.map((x) => ({ ...x, people: people.get(`x${x.id}`) ?? 0 })),
   }, now);
-  const link = (x: ComingUp): [string, string] | null =>
-    x.kind === 'entry' ? null
-    : x.kind === 'event' ? (canUseWebsite(c) ? ['/website/events', 'Change'] : null)
-    : x.kind === 'closure' ? ['/committee/roster/closures', 'Closures']
-    : x.kind === 'note' ? ['/committee/roster/whats-on', "What's on"]
-    : x.kind === 'workshop' ? [`/committee/settings/workshops?id=${x.id}`, 'Bookings']
-    : edit(c) ? [shiftUrl(x.from, `x${x.id}`), 'People'] : ['/committee/roster/one-off', 'One-off shifts'];
+  const link = (x: ComingUp) => `/committee/entry/${x.kind === 'entry' ? 'event' : x.kind === 'event' ? 'web' : x.kind}/${x.kind === 'event' ? encodeURIComponent(x.file ?? '') : x.id}`;
   return render(c, 'Coming up', (
     <CommitteeShell active="Roster" tab="Coming up">
       <h1>Coming up</h1>
       <Flash msg={msg(c)} />
-      {edit(c) ? <a class="btn btn-primary btn-big" style="align-self:flex-start" href="/committee/add">Add to calendar</a> : null}
+      {edit(c) ? (
+        <div class="row">
+          <a class="btn btn-primary btn-big" href="/committee/add">Add to calendar</a>
+          <a class="btn btn-big btn-danger" href="/committee/entry/close-today">Close today</a>
+        </div>
+      ) : null}
       {events ? null : <div class="notice notice-warn">Website events are missing.</div>}
       <div class="stack">
-        {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => {
-          const to = link(x);
-          return (
-            <div class="card stack" style="gap:6px">
-              <div class="row" style="justify-content:space-between">
-                <Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill>
-                {to ? <a class="btn" href={to[0]} aria-label={`${to[1]}: ${x.title}`}>{to[1]}</a> : null}
-              </div>
-              <b>{x.title}</b>
-              <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
-              {x.detail ? <small class="muted">{x.detail}</small> : null}
-              {x.entry?.web === 'pending' ? <div class="notice notice-warn">Not on the website yet</div> : null}
-              {x.entry ? (
-                <div class="row">
-                  {x.entry.web === 'pending' && canPublish(c) ? <form method="post" action={`/committee/entry/${x.id}/publish`}><button class="btn">Put on website</button></form> : null}
-                  {x.entry.workshopId ? <a class="btn" href={`/committee/settings/workshops?id=${x.entry.workshopId}`} aria-label={`Bookings: ${x.title}`}>Bookings</a> : null}
-                  {x.entry.shiftId && edit(c) ? <a class="btn" href={shiftUrl(x.from, `x${x.entry.shiftId}`)} aria-label={`People: ${x.title}`}>People</a> : null}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+        {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => (
+          <div class="card stack" style="gap:6px">
+            <div><Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill></div>
+            <b style="overflow-wrap:anywhere">{x.title}</b>
+            <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
+            {x.detail ? <small class="muted">{x.detail}</small> : null}
+            {x.entry?.web === 'pending' || x.entry?.web === 'leaving' ? (
+              <>
+                <div class="notice notice-warn">{x.entry.web === 'pending' ? 'Not on the website yet' : 'Still on the website'}</div>
+                {canPublish(c) ? <form method="post" action={`/committee/entry/event/${x.id}/publish`} class="stack"><button class="btn">{x.entry.web === 'pending' ? 'Put on website' : 'Take off website'}</button></form> : null}
+              </>
+            ) : null}
+            <a class="btn" href={link(x)} aria-label={`Open ${x.title}`}>Open</a>
+          </div>
+        ))}
       </div>
     </CommitteeShell>
   ));
 });
 
-// ---------- What's on: context for a day (Christmas pageant, a workshop) ----------
-committee.get('/roster/whats-on', async (c) => {
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const now = today(s.gallery.timezone);
-  const notes = (await db.prepare('SELECT id, date_from, date_to, text FROM day_notes WHERE date_to >= ? ORDER BY date_from, id').bind(now).all<{ id: number; date_from: string; date_to: string; text: string }>()).results ?? [];
-  const ws = (await db.prepare('SELECT title, date, start_time FROM workshops WHERE date >= ? ORDER BY date, start_time LIMIT 20').bind(now).all<{ title: string; date: string; start_time: string | null }>()).results ?? [];
-  const when = (a: string, b: string) => (a === b ? prettyDate(a, true) : `${prettyDate(a, true)} to ${prettyDate(b, true)}`);
-  return render(c, "What's on", (
-    <CommitteeShell active="Roster" tab="What's on">
-      <h1>What's on</h1>
-      <Flash msg={msg(c)} />
-      <p class="muted">A short note about a day, like a workshop or the Christmas pageant in town. It shows on the roster calendar, on volunteers' phones, on the desk tablet that day and in the shift reminder email.</p>
-      <section class="box">
-        <h2>Coming up</h2>
-        {notes.length === 0 ? <p class="muted">No notes yet.</p> : notes.map((n) => (
-          <div class="row card">
-            <span class="grow"><b>{n.text}</b><br /><small>{when(n.date_from, n.date_to)}</small></span>
-            {edit(c) ? <form method="post" action={`/committee/roster/whats-on/${n.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={'Remove this note?'} data-confirm-text={n.text} data-confirm-yes="Yes, remove it">Remove</button></form> : null}
-          </div>
-        ))}
-        {ws.length ? (
-          <>
-            <h3>Workshops (added automatically)</h3>
-            {ws.map((w) => <p class="small">{prettyDate(w.date, true)}: {w.title}{w.start_time ? `, ${prettyTime(w.start_time)}` : ''}</p>)}
-            <p class="small muted">Change these in <a href="/committee/settings/workshops">Workshops</a>.</p>
-          </>
-        ) : null}
-      </section>
-      {edit(c) ? (
-        <section class="box">
-          <h2>Add a note</h2>
-          <form method="post" action="/committee/roster/whats-on" class="stack">
-            <label class="field">Note<input name="text" required maxlength={120} placeholder="e.g. Christmas pageant in town, expect crowds from 5pm" /></label>
-            <div class="grid3" style="align-items:end">
-              <label class="field">Date<input type="date" name="from" required min={now} value={now} /></label>
-              <label class="field">Until (optional)<input type="date" name="to" min={now} /></label>
-            </div>
-            <p class="small muted">Leave "Until" empty for a single day. For a whole run of days, like the school holidays, set both.</p>
-            <div><button class="btn btn-primary">Add note</button></div>
-          </form>
-        </section>
-      ) : null}
-    </CommitteeShell>
-  ));
-});
-
-committee.post('/roster/whats-on', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/roster/whats-on');
-  const s = c.get('settings');
-  const f = await form(c);
-  const back = (m: string) => c.redirect(withMsg('/committee/roster/whats-on', m));
-  const text = (f.text ?? '').trim().slice(0, 120);
-  const from = f.from ?? '';
-  const to = f.to || from;
-  if (!text) return back('Please write the note.');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) return back('Please check the dates.');
-  if (to < today(s.gallery.timezone)) return back('That date has already passed.');
-  if (daysBetween(from, to) > 92) return back('Please keep a note to 3 months or less.');
-  await createNote(c, { from, to, text });
-  return back(`Added: ${text}.`);
-});
-
-committee.post('/roster/whats-on/:id/delete', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/roster/whats-on');
-  const row = await c.env.DB.prepare('SELECT * FROM day_notes WHERE id = ?').bind(Number(c.req.param('id'))).first<{ id: number; text: string }>();
-  if (row) {
-    await c.env.DB.prepare('DELETE FROM day_notes WHERE id = ?').bind(row.id).run();
-    await audit(c.env.DB, { personId: me(c).id, action: 'roster.whats_on_remove', entity: 'day_note', entityId: row.id, before: row });
-  }
-  return c.redirect(withMsg('/committee/roster/whats-on', row ? `Removed: ${row.text}.` : 'That note has already gone.'));
-});
-
-committee.get('/roster/closures', async (c) => {
-  const s = c.get('settings');
-  const now = today(s.gallery.timezone);
-  const closures = (await c.env.DB.prepare('SELECT * FROM closures WHERE date_to >= ? ORDER BY date_from').bind(now).all<any>()).results ?? [];
-  return render(c, 'Closures', (
-    <CommitteeShell active="Roster" tab="Closures">
-      <h1>Closures</h1>
-      <Flash msg={msg(c)} />
-      <p class="muted">A closure shows on the roster, stops sign-ups for those days, and feeds rainmoth.org's opening hours.</p>
-      {edit(c) ? (
-        <section class="box">
-          <h2>Close today</h2>
-          <form method="post" action="/committee/closures" class="row"><input type="hidden" name="from" value={now} /><input type="hidden" name="to" value={now} /><input type="hidden" name="notify" value="1" /><input type="hidden" name="banner" value="1" />
-            <label class="field grow">Reason<input name="reason" placeholder="e.g. extreme heat" required /></label><button class="btn btn-danger" style="align-self:end" data-confirm={'Close the gallery today?'} data-confirm-text={'Everyone rostered today is emailed and a banner goes on the website.'} data-confirm-yes="Yes, close today">Close today</button></form>
-          <p class="small muted">Emails anyone rostered today and puts a banner on the website.</p>
-        </section>
-      ) : null}
-      <section class="box">
-        <h2>Coming up</h2>
-        {closures.length === 0 ? <p class="muted">No closures booked.</p> : closures.map((x: any) => (
-          <div class="row card"><span class="grow"><b>{x.reason}</b><br /><small>{prettyDate(x.date_from, true)}{x.date_to !== x.date_from ? ` – ${prettyDate(x.date_to, true)}` : ''}{x.show_banner ? ' · banner on website' : ''}</small></span>
-            {edit(c) ? <form method="post" action={`/committee/closures/${x.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={'Remove this closure?'} data-confirm-text={`${x.reason}. The gallery will show as open again on those days.`} data-confirm-yes="Yes, remove it">Remove</button></form> : null}</div>
-        ))}
-      </section>
-      {edit(c) ? (
-        <section class="box">
-          <h2>Close one or more days</h2>
-          <form method="post" action="/committee/closures" class="stack">
-            <div class="grid3" style="align-items:end">
-              <label class="field">From<input type="date" name="from" required value={now} /></label>
-              <label class="field">To<input type="date" name="to" value={now} /></label>
-              <label class="field">Reason<input name="reason" required placeholder="e.g. Christmas, exhibition change" /></label>
-            </div>
-            <label class="check"><input type="checkbox" name="banner" value="1" checked />Show a banner on the website</label>
-            <label class="check"><input type="checkbox" name="notify" value="1" checked />Email rostered volunteers</label>
-            <div><button class="btn btn-primary" data-confirm={'Close the gallery on these days?'} data-confirm-text={'If the boxes are ticked, rostered volunteers are emailed and a banner goes on the website.'} data-confirm-yes="Yes, close it">Add closure</button></div>
-          </form>
-        </section>
-      ) : null}
-    </CommitteeShell>
-  ));
-});
+// The old Closures, One-off shifts and What's on tabs are all in Coming up now.
+for (const old of ['/roster/closures', '/roster/one-off', '/roster/whats-on']) committee.get(old, (c) => c.redirect('/committee/roster/coming-up'));
 
 // ---------- Money ----------
 committee.get('/money', async (c) => {
@@ -777,20 +562,6 @@ committee.post('/alerts/:id/safe', async (c) => {
   await c.env.DB.prepare('UPDATE devices SET current_person_id = NULL WHERE current_person_id = (SELECT person_id FROM shift_logs WHERE id = ?)').bind(Number(c.req.param('id'))).run();
   await audit(c.env.DB, { personId: me(c).id, action: 'alert.safe', entity: 'shift_log', entityId: c.req.param('id') });
   return c.redirect(withMsg(backOr(await form(c), '/committee'), 'Marked safe.'));
-});
-
-committee.post('/closures', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/roster/closures');
-  const f = await form(c);
-  const to = f.to && f.to >= f.from ? f.to : f.from;
-  await createClosure(c, { from: f.from, to, reason: f.reason, banner: !!f.banner, notify: !!f.notify, record: f });
-  return c.redirect(withMsg('/committee/roster/closures', 'Closure added.'));
-});
-committee.post('/closures/:id/delete', async (c) => {
-  if (!edit(c)) return c.redirect('/committee/roster/closures');
-  await c.env.DB.prepare('DELETE FROM closures WHERE id = ?').bind(Number(c.req.param('id'))).run();
-  await audit(c.env.DB, { personId: me(c).id, action: 'closure.delete', entity: 'closure', entityId: c.req.param('id') });
-  return c.redirect(withMsg('/committee/roster/closures', 'Closure removed.'));
 });
 
 committee.post('/reports/:id', requirePerm('reports.manage'), async (c) => {

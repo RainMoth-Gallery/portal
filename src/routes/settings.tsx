@@ -35,14 +35,13 @@ const SECTIONS: [string, string][] = [
 const GROUPS: [string, string[]][] = [
   ['Gallery', ['gallery', 'hours', 'roster', 'visitors']],
   ['Money and membership', ['money', 'receipts', 'membership', 'item_numbers']],
-  ['Shift routines', ['checklists', 'induction', 'guides']],
+  ['Shift routines', ['checklists', 'induction', 'guides', 'workshops']],
   ['People and access', ['roles', 'alerts', 'privacy', 'emails']],
   ['Connections', ['google', 'website']],
 ];
 /** Settings pages shown under another menu item, with that item's tabs. */
 const ELSEWHERE: Record<string, { active: CommitteeSection; tab: string }> = {
   shop: { active: 'Artists and stock', tab: 'Shop items' },
-  workshops: { active: 'Roster', tab: 'Workshops' },
   history: { active: 'Records', tab: 'Change history' },
 };
 
@@ -174,7 +173,7 @@ settingsRoutes.get('/:section', async (c) => {
         </Shell>
       ));
     case 'closures':
-      return c.redirect('/committee/roster/closures');
+      return c.redirect('/committee/roster/coming-up');
     case 'roster':
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Roster rules">
@@ -375,24 +374,12 @@ settingsRoutes.get('/:section', async (c) => {
       ));
     }
     case 'workshops': {
-      const ws = (await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE date >= ? ORDER BY date`).bind(today(tz)).all<any>()).results ?? [];
-      const sel = ws.find((w: any) => String(w.id) === c.req.query('id'));
-      const bookings = sel ? (await db.prepare('SELECT * FROM workshop_bookings WHERE workshop_id = ? ORDER BY name').bind(sel.id).all<any>()).results ?? [] : [];
+      const ws = (await db.prepare(`SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE cancelled_at IS NULL AND date >= ? ORDER BY date`).bind(today(tz)).all<any>()).results ?? [];
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Workshops" save={false}>
           <table class="data"><thead><tr><th>Date</th><th>Workshop</th><th>Booked</th><th></th></tr></thead><tbody>
-            {ws.map((w: any) => <tr><td>{prettyDate(w.date, true)} {w.start_time ?? ''}</td><td>{w.title}{w.children ? <> <Pill color="mustard">Children</Pill></> : null}</td><td>{w.booked}{w.places ? ` / ${w.places}` : ''}</td><td><a class="btn btn-sm" href={`/committee/settings/workshops?id=${w.id}`}>Bookings</a></td></tr>)}
+            {ws.map((w: any) => <tr><td>{prettyDate(w.date, true)} {w.start_time ?? ''}</td><td>{w.title}{w.children ? <> <Pill color="mustard">Children</Pill></> : null}</td><td>{w.booked}{w.places ? ` / ${w.places}` : ''}</td><td><a class="btn btn-sm" href={`/committee/entry/workshop/${w.id}/bookings`}>Bookings</a></td></tr>)}
           </tbody></table>
-          {sel ? (
-            <div class="card stack">
-              <h3>Bookings: {sel.title}</h3>
-              {bookings.map((b: any) => <div class="row"><span class="grow">{b.name}{b.guardian ? ` (with ${b.guardian})` : ''} · {b.phone ?? ''} {b.paid ? '· paid' : ''}</span><form method="post" action={`/committee/settings/workshops/booking/${b.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form></div>)}
-              <form method="post" action={`/committee/settings/workshops/${sel.id}/booking`} class="grid3" style="align-items:end">
-                <F label="Name" name="name" required /><F label="Parent or guardian (children)" name="guardian" /><F label="Phone" name="phone" inputmode="tel" />
-                <CB label="Paid" name="paid" checked={false} /><CB label="Photo consent" name="photo_consent" checked={false} /><button class="btn">Add booking</button>
-              </form>
-            </div>
-          ) : null}
           {can(c, 'settings.edit') ? (
             <form method="post" class="stack card">
               <h3>Add a workshop</h3>
@@ -499,7 +486,7 @@ settingsRoutes.get('/:section', async (c) => {
             <dl class="facts" style="margin-top:12px">{shown.hours.map((h) => <><dt>{h.day}</dt><dd>{h.closed ? 'Closed' : `${prettyTime(h.open)} to ${prettyTime(h.close)}`}</dd></>)}</dl>
             {shown.closures.map((x) => <p>{x.message}</p>)}
             {shown.extraOpenings.map((x) => <p>Also open: {prettyDate(x.date, true)}, {prettyTime(x.from)} to {prettyTime(x.to)} ({x.name})</p>)}
-            <p style="margin-top:8px"><a href="/committee/settings/hours">Change opening hours</a> · <a href="/committee/roster/closures">Closures</a></p>
+            <p style="margin-top:8px"><a href="/committee/settings/hours">Change opening hours</a> · <a href="/committee/roster/coming-up">Closures</a></p>
           </details>
           <F label="Show the “closed” banner this many days before" name="banner_days" type="number" min="0" max="30" value={w.banner_days} />
           <AddDetails title="Advanced">
@@ -542,18 +529,6 @@ settingsRoutes.post('/google/mirror', requirePerm('settings.edit'), async (c) =>
   } catch (e) {
     return c.redirect(withMsg('/committee/settings/google', `Google said: ${(e as Error).message.slice(0, 160)}`));
   }
-});
-
-settingsRoutes.post('/workshops/:id/booking', requirePerm('committee.edit'), async (c) => {
-  const b = (await c.req.parseBody()) as Body;
-  await c.env.DB.prepare('INSERT INTO workshop_bookings (workshop_id, name, guardian, phone, paid, photo_consent) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(Number(c.req.param('id')), str(b, 'name'), str(b, 'guardian') || null, str(b, 'phone') || null, str(b, 'paid') ? 1 : 0, str(b, 'photo_consent') ? 1 : 0).run();
-  return c.redirect(withMsg(`/committee/settings/workshops?id=${c.req.param('id')}`, 'Booking added.'));
-});
-settingsRoutes.post('/workshops/booking/:id/delete', requirePerm('committee.edit'), async (c) => {
-  const r = await c.env.DB.prepare('SELECT workshop_id FROM workshop_bookings WHERE id = ?').bind(Number(c.req.param('id'))).first<{ workshop_id: number }>();
-  await c.env.DB.prepare('DELETE FROM workshop_bookings WHERE id = ?').bind(Number(c.req.param('id'))).run();
-  return c.redirect(withMsg(`/committee/settings/workshops?id=${r?.workshop_id ?? ''}`, 'Removed.'));
 });
 
 settingsRoutes.post('/:section', async (c) => {

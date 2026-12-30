@@ -75,6 +75,7 @@ export function comingUp(rows: ComingUpRows, now: string): ComingUp[] {
         w ? `${w.booked}${w.places ? ` of ${w.places}` : ''} booked` : '',
         x ? `${x.people} of ${x.volunteers} volunteers` : '',
         web === 'off' ? 'not on the website' : '',
+        web === 'leaving' ? 'being removed' : '',
         x && closed(x.date) ? 'not on the roster: gallery closed' : '',
       ),
       entry: { workshopId: w?.id ?? null, shiftId: x?.id ?? null, web },

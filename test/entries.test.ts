@@ -44,7 +44,7 @@ describe('saving a full event', () => {
     expect(t.emails.map((e) => e.to)).toContain('val@example.org');
 
     const html = await (await t.committee.get('/committee/roster/coming-up')).text();
-    expect(html.match(/<b>Clay day<\/b>/g)).toHaveLength(1);
+    expect(html.match(/>Clay day<\/b>/g)).toHaveLength(1);
     expect(html).toContain('0 of 8 booked');
     expect(html).not.toContain('Not on the website yet');
   });
@@ -73,8 +73,8 @@ describe('saving a full event', () => {
 
     t.github.down = false;
     const [entry] = t.rows('SELECT * FROM calendar_entries');
-    expect(sent(await t.committee.post(`/committee/entry/${entry.id}/publish`)).msg).toBe('Clay day is on the website.');
-    await t.committee.post(`/committee/entry/${entry.id}/publish`);
+    expect(sent(await t.committee.post(`/committee/entry/event/${entry.id}/publish`)).msg).toBe('Clay day is on the website.');
+    await t.committee.post(`/committee/entry/event/${entry.id}/publish`);
     expect(t.github.saves).toBe(1);
     expect(Object.keys(t.github.files)).toHaveLength(1);
     html = await (await t.committee.get('/committee/roster/coming-up')).text();
@@ -90,7 +90,7 @@ describe('saving a full event', () => {
     const r = sent(await t.committee.post('/committee/add', add({ ...event, photo: 'website/add-abc.jpg' } as Record<string, string>)));
     expect(r.msg).toContain('Not on the website yet');
     const [entry] = t.rows('SELECT * FROM calendar_entries');
-    await t.committee.post(`/committee/entry/${entry.id}/publish`);
+    await t.committee.post(`/committee/entry/event/${entry.id}/publish`);
     expect(t.github.saves).toBe(1);
     expect(Object.keys(t.github.files).filter((p) => p.endsWith('.md'))).toHaveLength(1);
     expect(t.rows('SELECT status, image_path FROM website_changes')).toMatchObject([{ status: 'published', image_path: expect.stringContaining('public/images/uploads/events/') }]);

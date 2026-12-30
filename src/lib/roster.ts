@@ -180,7 +180,7 @@ export async function removeSignup(db: D1Database, row: { id: number; date: stri
 export async function whatsOnBetween(db: D1Database, from: string, to: string): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   const add = (d: string, t: string) => out.set(d, [...(out.get(d) ?? []), t]);
-  const ws = (await db.prepare('SELECT title, date, start_time, end_time FROM workshops WHERE date BETWEEN ? AND ? ORDER BY date, start_time').bind(from, to)
+  const ws = (await db.prepare('SELECT title, date, start_time, end_time FROM workshops WHERE cancelled_at IS NULL AND date BETWEEN ? AND ? ORDER BY date, start_time').bind(from, to)
     .all<{ title: string; date: string; start_time: string | null; end_time: string | null }>()).results ?? [];
   for (const w of ws) add(w.date, `Workshop: ${w.title}${w.start_time ? `, ${prettyTime(w.start_time)}${w.end_time ? ` to ${prettyTime(w.end_time)}` : ''}` : ''}`);
   const notes = (await db.prepare('SELECT date_from, date_to, text FROM day_notes WHERE date_to >= ? AND date_from <= ? ORDER BY date_from, id').bind(from, to)
