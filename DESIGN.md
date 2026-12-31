@@ -57,14 +57,14 @@ pages, website editor, committee and settings, on a phone, tablet or computer.
 
 - Design for **1024x768, landscape**, and make sure nothing breaks in portrait.
 - The main button and the way out are visible without scrolling.
-- Every desk screen has **Help** one tap away. Help starts with "Someone badly hurt? Call 000" and
-  a button to call the roster coordinator. Reporting something broken is a separate button.
+- Every desk screen has **Help** one tap away. Help starts with a button to call the roster
+  coordinator. Reporting something broken is a separate button.
 
 ## Shared tablet
 
 - Show a person's private details only after their PIN.
-- After 5 minutes with no taps, return to the desk home and close any PIN-protected page. Keep a
-  sale or a half-typed note so it can be picked up again.
+- When a PIN runs out (10 minutes), a PIN-protected page returns to the desk home. Keep anything
+  half typed so it can be picked up again. Other screens never change on their own.
 
 ## Confirming
 
