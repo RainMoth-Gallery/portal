@@ -56,7 +56,7 @@ members.get('/', async (c) => {
         <div class="stat"><small>Members in good standing</small><div class="big-number">{good}</div></div>
         <div class={`stat ${counts.overdue ? 'mustard' : ''}`}><small>Overdue (still members)</small><div class="big-number">{counts.overdue ?? 0}</div></div>
         <div class={`stat ${waiting.length ? 'mustard' : ''}`}><small>Waiting for committee</small><div class="big-number">{waiting.length}</div></div>
-        <div class="stat"><small>Membership year</small><div class="big-number" style="font-size:22px">From 1 {['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][s.membership.year_start_month - 1]}</div></div>
+        <div class="stat"><small>Membership year</small><div class="big-number" style="font-size:1.375rem">From 1 {['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][s.membership.year_start_month - 1]}</div></div>
       </div>
 
       {waiting.length ? (
@@ -69,7 +69,7 @@ members.get('/', async (c) => {
               {canManage(c) ? <>
                 <div class="grid3">
                   <label class="field">Committee meeting date<input type="date" name="meeting_date" value={now} required /></label>
-                  {st === 'reinstate' ? <label class="field" style="grid-column:span 2">Terms (optional)<input name="note" /></label> : <>
+                  {st === 'reinstate' ? <label class="field" style="grid-column:1 / -1">Terms (optional)<input name="note" /></label> : <>
                     <label class="field">Nominated by<input name="nominated_by" required /></label>
                     <label class="field">Seconded by<input name="seconded_by" required /></label>
                   </>}
@@ -199,7 +199,7 @@ members.get('/:id{[0-9]+}', async (c) => {
   return render(c, m.name, (
     <CommitteeShell active="People" tab="Members">
       <a class="btn-link" href="/committee/members">‹ All members</a>
-      <div class="row" style="justify-content:space-between"><h1>{m.name} <small class="muted" style="font-size:18px">{m.member_no}</small></h1><Pill color={PILL[st]}>{STATUS_LABEL[st]}</Pill></div>
+      <div class="row" style="justify-content:space-between"><h1>{m.name} <small class="muted" style="font-size:1.125rem">{m.member_no}</small></h1><Pill color={PILL[st]}>{STATUS_LABEL[st]}</Pill></div>
       <Flash msg={msg(c)} />
       <div class="cols">
         <section class="box">

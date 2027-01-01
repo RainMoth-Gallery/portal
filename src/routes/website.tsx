@@ -113,7 +113,7 @@ website.get('/events', async (c) => {
       {!error && !list.length ? <p>There are no events coming up on the website.</p> : null}
       {list.map(({ file, e }) => (
         <div class="card stack">
-          <div><b style="font-size:19px">{e.title}</b><p>{prettyDate(e.date, true)}{e.startTime ? `, ${prettyTime(e.startTime)}` : ''}</p></div>
+          <div><b style="font-size:1.1875rem">{e.title}</b><p>{prettyDate(e.date, true)}{e.startTime ? `, ${prettyTime(e.startTime)}` : ''}</p></div>
           <form method="post" action="/website/events" class="grid2"><input type="hidden" name="file" value={file} />
             <button class="btn" name="action" value="edit" aria-label={`Change ${e.title}`}>Change</button><button class="btn btn-danger" name="action" value="remove" aria-label={`Remove ${e.title}`}>Remove</button></form>
         </div>

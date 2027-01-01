@@ -438,7 +438,7 @@ committee.get('/records', async (c) => {
           {r.kind === 'incident' ? <p class="small">Involved: {r.involved ?? 'not given'} · When: {r.happened_at ?? 'not given'} · First aid: {r.first_aid ? 'yes' : 'no'}</p> : null}
           {can(c, 'reports.manage') ? (
             <form method="post" action={`/committee/reports/${r.id}`} class="row" style="align-items:end">
-              <label class="field">Status<select name="status" style="min-width:140px">{[['open', 'Open'], ['booked', 'Booked in'], ['fixed', 'Fixed'], ['closed', 'Closed']].map(([v, l]) => <option value={v} selected={v === r.status}>{l}</option>)}</select></label>
+              <label class="field">Status<select name="status" style="min-width:8.75rem">{[['open', 'Open'], ['booked', 'Booked in'], ['fixed', 'Fixed'], ['closed', 'Closed']].map(([v, l]) => <option value={v} selected={v === r.status}>{l}</option>)}</select></label>
               <label class="field grow">Note<input name="note" value={r.status_note ?? ''} placeholder="e.g. Plumber booked for Tuesday" /></label>
               <button class="btn btn-sm">Save</button>
             </form>
@@ -547,9 +547,9 @@ committee.get('/stock', async (c) => {
                 <td>{i.status === 'expected' ? 'Not yet' : i.code}</td>
                 <td>{editable ? <input name={`t${i.id}`} value={i.title} aria-label="Title" /> : i.title}</td>
                 <td>{i.artist ?? ''}</td>
-                <td>{editable ? <input name={`p${i.id}`} value={i.price_cents != null ? (i.price_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:110px" aria-label="Price" /> : money(i.price_cents)}</td>
-                <td>{editable ? <input name={`c${i.id}`} value={i.commission_pct ?? ''} inputmode="decimal" style="max-width:80px" aria-label="Commission %" /> : `${i.commission_pct ?? 0}%`}</td>
-                <td>{editable && i.kind === 'shop' ? <input name={`q${i.id}`} value={i.qty ?? ''} inputmode="numeric" style="max-width:80px" aria-label="In stock" /> : i.qty ?? ''}</td>
+                <td>{editable ? <input name={`p${i.id}`} value={i.price_cents != null ? (i.price_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:6.875rem" aria-label="Price" /> : money(i.price_cents)}</td>
+                <td>{editable ? <input name={`c${i.id}`} value={i.commission_pct ?? ''} inputmode="decimal" style="max-width:5rem" aria-label="Commission %" /> : `${i.commission_pct ?? 0}%`}</td>
+                <td>{editable && i.kind === 'shop' ? <input name={`q${i.id}`} value={i.qty ?? ''} inputmode="numeric" style="max-width:5rem" aria-label="In stock" /> : i.qty ?? ''}</td>
                 <td><Pill color={i.status === 'in_gallery' ? 'olive' : i.status === 'reserved' || i.status === 'sold' ? 'red' : i.status === 'returning' ? 'mustard' : 'grey'}>{STOCK_STATUS[i.status] ?? i.status}</Pill></td>
               </tr>
             );
@@ -658,7 +658,7 @@ committee.get('/applications', requirePerm('applications'), async (c) => {
         {calls.map((x: any) => (
           <form method="post" action={`/committee/calls/${x.id}`} class="row card">
             <a class="grow" href={`/committee/applications?call=${x.id}`}><b>{x.title}</b> <small>({x.n} applications)</small></a>
-            <input type="date" name="closes_on" value={x.closes_on ?? ''} aria-label="Closes on" style="max-width:180px" />
+            <input type="date" name="closes_on" value={x.closes_on ?? ''} aria-label="Closes on" style="max-width:11.25rem" />
             <label class="check"><input type="checkbox" name="live" value="1" checked={!!x.live} />Live</label>
             <button class="btn btn-sm">Save</button>
           </form>
@@ -766,9 +766,9 @@ committee.get('/registers', requirePerm('registers'), async (c) => {
               <td>{w.name}</td>
               <td colspan={4}>
                 <form method="post" action={`/committee/wwcc/${w.id}`} class="row" style="gap:6px">
-                  <input name="check_number" value={w.check_number ?? ''} placeholder="Number" style="max-width:160px" autocorrect="off" />
-                  <input type="date" name="verified_on" value={w.verified_on ?? ''} style="max-width:170px" aria-label="Verified on" />
-                  <input type="date" name="reverify_by" value={w.reverify_by ?? ''} style="max-width:170px" aria-label="Re-verify by" />
+                  <input name="check_number" value={w.check_number ?? ''} placeholder="Number" style="max-width:10rem" autocorrect="off" />
+                  <input type="date" name="verified_on" value={w.verified_on ?? ''} style="max-width:10.625rem" aria-label="Verified on" />
+                  <input type="date" name="reverify_by" value={w.reverify_by ?? ''} style="max-width:10.625rem" aria-label="Re-verify by" />
                   {w.reverify_by && w.reverify_by < addDays(now, 60) ? <Pill color="red">Due soon</Pill> : null}
                   <button class="btn btn-sm">Save</button>
                 </form>
@@ -783,7 +783,7 @@ committee.get('/registers', requirePerm('registers'), async (c) => {
           {keys.map((k: any) => (
             <tr><td><b>{k.label}</b></td><td>{k.opens}</td><td>{k.name ?? 'In the safe'}{k.issued_on ? <><br /><small>since {prettyDate(k.issued_on)}{k.signed ? ' · signed' : ''}</small></> : null}</td><td><Pill color={k.status === 'lost' ? 'red' : k.status === 'issued' ? 'mustard' : 'cream'}>{k.status}</Pill></td>
               <td><form method="post" action={`/committee/keys/${k.id}`} class="row" style="gap:6px">
-                <select name="holder" aria-label="Who has this key" style="max-width:180px"><option value="">In the safe</option>{people.map((p: any) => <option value={p.id} selected={p.id === k.holder_id}>{p.name}</option>)}</select>
+                <select name="holder" aria-label="Who has this key" style="max-width:11.25rem"><option value="">In the safe</option>{people.map((p: any) => <option value={p.id} selected={p.id === k.holder_id}>{p.name}</option>)}</select>
                 <label class="check"><input type="checkbox" name="signed" value="1" checked={!!k.signed} />Signed</label>
                 <button class="btn btn-sm" name="action" value="save">Save</button><button class="btn btn-sm btn-danger" name="action" value="lost" data-confirm={`Mark key ${k.label} as lost?`} data-confirm-text={`Opens: ${k.opens}`} data-confirm-yes="Yes, it is lost">Lost</button>
               </form></td></tr>

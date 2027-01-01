@@ -61,7 +61,7 @@ async function checkOwnPin(c: C, person: Person, pin: string): Promise<'ok' | st
   return lock ? lockedMsg(person) : `That PIN isn’t right. ${PIN_TRIES - fails} ${PIN_TRIES - fails === 1 ? 'try' : 'tries'} left.`;
 }
 
-const pinFields = { type: 'password', inputmode: 'numeric', pattern: '[0-9]{4}', maxlength: 4, required: true, autocomplete: 'off', 'data-bwignore': 'true', 'data-1p-ignore': true, 'data-lpignore': 'true', style: 'font-size:28px;letter-spacing:8px;text-align:center;max-width:220px' } as const;
+const pinFields = { type: 'password', inputmode: 'numeric', pattern: '[0-9]{4}', maxlength: 4, required: true, autocomplete: 'off', 'data-bwignore': 'true', 'data-1p-ignore': true, 'data-lpignore': 'true', style: 'font-size:1.75rem;letter-spacing:8px;text-align:center;max-width:13.75rem' } as const;
 
 /** The page straight after choosing a name: enter your PIN, or set one if you don't have one yet. */
 async function pinStep(c: C, person: Person, slot: string, error?: string) {
@@ -72,14 +72,14 @@ async function pinStep(c: C, person: Person, slot: string, error?: string) {
       <TabletShell title="Set your PIN" right={person.name}>
         <div class="tablet-center"><div class="stack-lg" style="width:min(560px,100%)">
           <div class="stack">
-            <h1 style="font-size:34px">{first(person)}, choose a 4-number PIN</h1>
-            <p style="font-size:19px">You'll enter it each time you start or join a shift on this tablet. Keep it to yourself.</p>
+            <h1 style="font-size:2.125rem">{first(person)}, choose a 4-number PIN</h1>
+            <p style="font-size:1.1875rem">You'll enter it each time you start or join a shift on this tablet. Keep it to yourself.</p>
           </div>
           <Flash msg={error ?? null} kind="warn" />
           <form method="post" action="/desk/who/set" class="stack">
             <input type="hidden" name="person" value={person.id} /><input type="hidden" name="slot" value={slot} />
-            <label class="field" style="font-size:20px">New PIN<input name="pin" {...pinFields} /></label>
-            <label class="field" style="font-size:20px">Type it again<input name="pin2" {...pinFields} /></label>
+            <label class="field" style="font-size:1.25rem">New PIN<input name="pin" {...pinFields} /></label>
+            <label class="field" style="font-size:1.25rem">Type it again<input name="pin2" {...pinFields} /></label>
             <button class="btn btn-primary btn-big">Save PIN and continue</button>
           </form>
           {back}
@@ -104,13 +104,13 @@ function changePinPage(c: C, person: Person, slot: string, error?: string) {
   return render(c, 'Change my PIN', (
     <TabletShell title="Change my PIN" right={person.name}>
       <div class="tablet-center"><div class="stack-lg" style="width:min(560px,100%)">
-        <h1 style="font-size:34px">Change {first(person)}'s PIN</h1>
+        <h1 style="font-size:2.125rem">Change {first(person)}'s PIN</h1>
         <Flash msg={error ?? null} kind="warn" />
         <form method="post" action="/desk/who/change" class="stack">
           <input type="hidden" name="person" value={person.id} /><input type="hidden" name="slot" value={slot} />
-          <label class="field" style="font-size:20px">Current PIN<input name="current" {...pinFields} /></label>
-          <label class="field" style="font-size:20px">New PIN<input name="pin" {...pinFields} /></label>
-          <label class="field" style="font-size:20px">Type the new PIN again<input name="pin2" {...pinFields} /></label>
+          <label class="field" style="font-size:1.25rem">Current PIN<input name="current" {...pinFields} /></label>
+          <label class="field" style="font-size:1.25rem">New PIN<input name="pin" {...pinFields} /></label>
+          <label class="field" style="font-size:1.25rem">Type the new PIN again<input name="pin2" {...pinFields} /></label>
           <button class="btn btn-primary btn-big">Save PIN and continue</button>
         </form>
         <a class="btn-link center" href="/desk/who">Cancel</a>
@@ -210,7 +210,7 @@ async function flagCommittee(c: C, person: Person, note: string) {
 }
 
 const NameButtons = ({ people, name, selected, multi = false }: { people: Person[]; name: string; selected?: number | null; multi?: boolean }) => (
-  <div class="choices" style={`grid-template-columns:repeat(${Math.min(4, Math.max(1, people.length))},minmax(0,1fr))`}>
+  <div class="choices" style={`--cols:${Math.min(4, Math.max(1, people.length))}`}>
     {people.map((p) => (
       <label class="choice"><input type={multi ? 'checkbox' : 'radio'} name={name} value={p.id} checked={selected === p.id} required={!multi} /><span>{p.name}</span></label>
     ))}
@@ -237,8 +237,8 @@ export function teamRoutes(desk: Hono<AppEnv>) {
       return render(c, 'Finish opening up', (
         <TabletShell title="Desk home" home={false} help={false} right={teamLabel(c)}>
           <div class="tablet-center"><div class="stack-lg" style="width:min(640px,100%)">
-            <h1 style="font-size:34px">The gallery isn't open yet</h1>
-            <p style="font-size:20px">{first({ name: unfinished.name })} started opening up but hasn't finished the checklist ({unfinished.next - 1} of {unfinished.total} steps done). Sales and visitors can be recorded once it's finished.</p>
+            <h1 style="font-size:2.125rem">The gallery isn't open yet</h1>
+            <p style="font-size:1.25rem">{first({ name: unfinished.name })} started opening up but hasn't finished the checklist ({unfinished.next - 1} of {unfinished.total} steps done). Sales and visitors can be recorded once it's finished.</p>
             <a class="big-tile olive who-tile" href={`/desk/start?log=${unfinished.logId}&step=${unfinished.next}`}><b>Finish opening up</b><small>Carry on from step {unfinished.next}</small><span class="tile-cta" aria-hidden="true">Press here to continue</span></a>
             <form method="post" action={`/desk/start/cancel?log=${unfinished.logId}`}><button class="btn btn-big" style="width:100%">Cancel. {first({ name: unfinished.name })} isn't opening up after all</button></form>
           </div></div>
@@ -290,7 +290,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
               <a class="desk-btn" href="/desk/who">Someone else has arrived</a>
               <a class="desk-btn" href="/desk/more">More</a>
             </div>
-            {next ? <p class="center" style="font-size:19px">{next.people.length ? <>Next shift: <b>{next.people.map(first).join(', ')}</b> at {prettyTime(next.start)}</> : <b>Nobody is on the next shift at {prettyTime(next.start)}</b>}</p> : null}
+            {next ? <p class="center" style="font-size:1.1875rem">{next.people.length ? <>Next shift: <b>{next.people.map(first).join(', ')}</b> at {prettyTime(next.start)}</> : <b>Nobody is on the next shift at {prettyTime(next.start)}</b>}</p> : null}
           </> : <>
             <div class="desk-row one big">
               <a class="desk-btn olive" href="/desk/who">{state.open ? 'Join the shift' : 'Start my shift'}</a>
@@ -376,8 +376,8 @@ export function teamRoutes(desk: Hono<AppEnv>) {
       <TabletShell title={joining ? 'Join shift' : 'Start shift'} right={prettyDate(date, true)}>
         <div class="tablet-center"><div class="stack-lg" style="width:min(680px,100%)">
           <div class="stack">
-            <h1 style="font-size:36px">{heading}</h1>
-            <p style="font-size:20px">{sub}</p>
+            <h1 style="font-size:2.25rem">{heading}</h1>
+            <p style="font-size:1.25rem">{sub}</p>
             {team.length ? <p class="muted">Already on shift: {team.map((p) => p.name).join(', ')}</p> : null}
           </div>
           <Flash msg={msg(c)} kind="info" />
@@ -388,8 +388,8 @@ export function teamRoutes(desk: Hono<AppEnv>) {
           ))}
           {others.length ? (
             <form method="post" action="/desk/who" class={waiting.length ? 'panel stack' : 'stack'}>
-              <label class="field" style="font-size:20px">{waiting.length ? (waiting.length === 1 ? 'No, I’m someone else' : 'Someone else? Choose your name') : 'Your name'}
-                <select name="person" required style="min-height:64px;font-size:20px"><option value="">Choose your name</option>{others.map((p) => <option value={p.id}>{p.name}</option>)}</select>
+              <label class="field" style="font-size:1.25rem">{waiting.length ? (waiting.length === 1 ? 'No, I’m someone else' : 'Someone else? Choose your name') : 'Your name'}
+                <select name="person" required style="min-height:64px;font-size:1.25rem"><option value="">Choose your name</option>{others.map((p) => <option value={p.id}>{p.name}</option>)}</select>
               </label>
               <button class={`btn btn-big ${waiting.length ? '' : 'btn-primary'}`}>{action}</button>
             </form>
@@ -499,7 +499,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
         <div class="tablet-center"><div>
           <Steps total={total} at={step} />
           <h1>{st.title}</h1>
-          <p style="font-size:18px">{st.text}</p>
+          <p style="font-size:1.125rem">{st.text}</p>
           {st.photo ? <img src={st.photo} alt="" style="border-radius:12px;max-height:280px;object-fit:cover" /> : null}
           {step === 1 ? (notes.length ? notes.map((n) => <div class="panel"><small class="muted">{n.name} · {prettyStamp(n.created_at, s.gallery.timezone)}</small><p style="white-space:pre-line">{n.body}</p></div>) : <p class="muted">No notes from the last shift.</p>) : null}
           <form method="post" action={`/desk/start?${q}&step=${step}`} class="stack">
@@ -728,8 +728,8 @@ export function teamRoutes(desk: Hono<AppEnv>) {
       return shell(<>
         <h1>Check the card machine</h1>
         {none
-          ? <p style="font-size:20px">No card sales were recorded today.</p>
-          : <><p style="font-size:20px">Print the settlement slip. Its total should be:</p>
+          ? <p style="font-size:1.25rem">No card sales were recorded today.</p>
+          : <><p style="font-size:1.25rem">Print the settlement slip. Its total should be:</p>
               <div class="panel center"><div class="big-number">{money(eft.cents)}</div><span class="muted">{eft.count} card sale{eft.count === 1 ? '' : 's'}</span></div></>}
         <form method="post" action={`/desk/close?${q}&step=2`} class="stack">
           {!entering ? <>
@@ -912,7 +912,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
           <h1>{g.title}</h1>
           <Flash msg={msg(c)} />
           {g.changes_note && states.some((x) => x.st === 'updated') ? <div class="panel" style="background:var(--mustard)"><b>What's changed</b><p>{g.changes_note}</p></div> : null}
-          <article style="font-size:19px;line-height:1.7" dangerouslySetInnerHTML={{ __html: g.html }} />
+          <article style="font-size:1.1875rem;line-height:1.7" dangerouslySetInnerHTML={{ __html: g.html }} />
           {g.must_read && toSign.length ? (
             <form method="post" action={`/desk/guides/${g.id}/read`} class="panel stack">
               <b>Who has read and understood this?</b>
