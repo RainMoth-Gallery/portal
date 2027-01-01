@@ -44,6 +44,8 @@ export type Variables = {
   deskPerson: Person | null;   // the most recent person to join the shift on this tablet (for small things like tips)
   onShift: Person[];           // everyone currently on shift on this tablet, in the order they arrived
   pinPerson: Person | null;    // committee/treasurer verified by PIN on the tablet (short-lived)
+  pinExpires: number;          // when that PIN runs out (ms since 1970)
+  pinPageMs?: number;          // set on a PIN-protected page: how long until it must close
   demo: boolean;
   rolesEditable?: boolean;     // Settings › Roles: can this person change roles (set on that page only)
 };

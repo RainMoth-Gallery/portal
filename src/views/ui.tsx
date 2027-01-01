@@ -103,6 +103,35 @@ export const PhoneShell: FC<{ label: string; back?: string; footer?: Child; area
 );
 
 // ---------- Tablet ----------
+/**
+ * On a PIN-protected page: go back to the desk home when the PIN runs out. Anything half typed is kept
+ * in this tab and put back the next time the page is opened (behind the PIN again). Fields marked
+ * data-no-keep are never put back.
+ */
+const pinTimeout = (ms: number) => `<script>(function(){
+var end=Date.now()+${Math.max(0, Math.round(ms))},key='rm-pin-draft:'+location.pathname,here=location.pathname+location.search;
+function fields(){return [].filter.call(document.querySelectorAll('input[name],select[name],textarea[name]'),function(e){return e.type!=='hidden'&&e.type!=='file'&&!e.hasAttribute('data-no-keep')})}
+function tick(e){return e.type==='radio'||e.type==='checkbox'}
+function changed(e){if(tick(e))return e.checked!==e.defaultChecked;if(e.tagName==='SELECT'){var o=[].filter.call(e.options,function(x){return x.defaultSelected})[0]||e.options[0];return !!o&&e.value!==o.value}return e.value!==e.defaultValue}
+var draft=null;try{draft=JSON.parse(sessionStorage.getItem(key))}catch(x){}
+if(draft){
+  if(draft.url!==here){location.replace(draft.url);draft.url=location.pathname+location.search}
+  else{fields().forEach(function(e){if(!(e.name in draft.values)||e.disabled)return;var v=draft.values[e.name];if(tick(e))e.checked=e.value===v;else e.value=v});try{sessionStorage.removeItem(key)}catch(x){}}
+}
+function check(){if(Date.now()<end)return false;var f=fields();if(f.some(changed)||(location.search&&document.querySelector('form input,form select,form textarea'))){var values={};f.forEach(function(e){if(!tick(e)||e.checked)values[e.name]=e.value});try{sessionStorage.setItem(key,JSON.stringify({url:here,values:values}))}catch(x){}}location.replace('/desk');return true}
+var timer=setInterval(function(){if(check())clearInterval(timer)},1000);
+addEventListener('pageshow',check);document.addEventListener('visibilitychange',check);
+document.addEventListener('submit',function(e){if(check()){e.preventDefault();e.stopImmediatePropagation()}},true);
+})();</script>`;
+
+function pinPageMs(): number | undefined {
+  try {
+    return getContext<AppEnv>().get('pinPageMs');
+  } catch {
+    return undefined;
+  }
+}
+
 export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; homeHref?: string; help?: boolean; children?: Child }> = ({ title, right, home = true, homeHref = '/desk', help = true, children }) => (
   <div class="tablet">
     <header class="topbar">
@@ -117,6 +146,7 @@ export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; hom
       <div class="right">{right}{help ? <a class="help btn btn-sm" href="/desk/guides">Help</a> : null}</div>
     </header>
     {children}
+    {pinPageMs() === undefined ? null : raw(pinTimeout(pinPageMs()!))}
   </div>
 );
 
