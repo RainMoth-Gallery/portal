@@ -91,8 +91,18 @@ describe('roster rules', () => {
     expect(currentSlot(s, '2026-11-22', 14 * 60)?.id).toBe('pm');
   });
   it('blocks late drops', () => {
-    const far = addDays(new Date().toISOString().slice(0, 10), 30);
-    expect(canDrop(s, far).ok).toBe(true);
+    // 10:30am on Tuesday 5 January in Adelaide. Drops need 3 days' notice.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-05T00:00:00Z'));
+    try {
+      expect(canDrop(s, '2027-01-08')).toEqual({ ok: true });
+      for (const date of ['2027-01-07', '2027-01-05']) {
+        expect(canDrop(s, date)).toMatchObject({ ok: false, reason: expect.stringContaining('3 or more days ahead') });
+      }
+      expect(canDrop(s, '2027-01-04')).toEqual({ ok: false, reason: 'That shift has passed.' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
