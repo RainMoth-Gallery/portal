@@ -4,16 +4,16 @@ import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, AddForm, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, canManagePerson, canRestorePerson, EVERYDAY_ROLES } from '../lib/auth';
-import { buildRoster, materialiseRegulars, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
+import { RosterMonth } from './roster_month';
+import { buildRoster, materialiseRegulars, expectedOn, lastSignupDay, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
 import { shiftMax, type Settings } from '../lib/defaults';
 import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
-import { comingUp, type ComingUp, type ComingUpRows, type EntryRow } from '../lib/comingup';
+import { entryUrl, loadComingUp } from '../lib/comingup';
 import { canEditCalendar as edit, shiftText, tellPerson, activeVolunteers } from '../lib/calendar';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { websiteProblem, canApprove as canPublish } from './website';
-import { upcomingEvents } from '../lib/website';
 import { sendTemplate, sendEmail, recipientsFor } from '../lib/email';
 import { randomDigits, sha256 } from '../lib/crypto';
 import { isoIn } from '../lib/time';
@@ -62,48 +62,6 @@ async function inductionPending(db: D1Database) {
 export function backOr(f: Record<string, string>, fallback: string): string {
   const b = f.back ?? '';
   return b.startsWith('/committee') && !b.startsWith('//') ? b : fallback;
-}
-
-/** The 7-week roster strip (last week, this week and 5 more). */
-async function RosterStrip({ c, weeksAhead = 5 }: { c: C; weeksAhead?: number }) {
-  const s = c.get('settings');
-  const db = c.env.DB;
-  const now = today(s.gallery.timezone);
-  await materialiseRegulars(db, s);
-  const from = addDays(startOfWeek(now), -7);
-  const to = addDays(from, 7 * (weeksAhead + 2) - 1);
-  const days = await buildRoster(db, s, from, to);
-  const weeks: (typeof days)[] = [];
-  for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
-  return (
-    <>
-      <div class="roster-strip" id="strip" tabindex={0} role="region" aria-label="Roster, scroll sideways for other weeks">
-        <div class="weeks">
-          {weeks.map((w, wi) => (
-            <div class="week" id={w.some((d) => d.date === startOfWeek(now)) ? 'thisweek' : undefined}>
-              <b class="small">{wi === 0 ? 'Last week · ' : ''}Week of {prettyDate(w[0].date)}</b>
-              {w.map((d) => (
-                <div class={`day ${d.date === now ? 'today' : ''} ${d.closed || !d.slots.length ? 'closed' : ''}`}>
-                  <small><b>{dayName(d.date, true)}</b> {Number(d.date.slice(8))}</small>
-                  {d.whatsOn.map((t) => <small class="whats-on">{t}</small>)}
-                  {d.closed ? <small class="muted">{d.closureReason ?? 'Closed'}</small> : null}
-                  {!d.closed && !d.slots.length ? <small class="muted">Closed</small> : null}
-                  {!d.closed ? d.slots.map((x) => (
-                    edit(c) && !x.past ? (
-                      <a class={`chip ${x.open > 0 ? 'open' : ''}`} href={`/committee/roster/shift?date=${x.date}&slot=${encodeURIComponent(x.slot)}`} title="Change who is on this shift"><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || 'Needs someone'}</span></a>
-                    ) : (
-                      <span class={`chip ${x.open > 0 ? (x.past ? 'missed' : 'open') : ''}`}><span>{x.label}</span><span>{x.people.map((p) => p.name.split(' ')[0]).join(', ') || (x.past ? 'Nobody' : 'Needs someone')}</span></span>
-                    )
-                  )) : null}
-                </div>
-              ))}
-            </div>
-          ))}
-        </div>
-      </div>
-      <script dangerouslySetInnerHTML={{ __html: `(function(){var s=document.getElementById('strip'),t=document.getElementById('thisweek');if(s&&t)s.scrollLeft=t.offsetLeft-120-236;})();` }} />
-    </>
-  );
 }
 
 /** One line on the To do page: what's waiting, and the one button that deals with it. */
@@ -210,8 +168,9 @@ committee.get('/roster/open', async (c) => {
   const db = c.env.DB;
   const now = today(s.gallery.timezone);
   await materialiseRegulars(db, s);
-  const weeks = c.req.query('weeks') === '8' ? 8 : 2;
-  const days = await buildRoster(db, s, now, addDays(now, weeks * 7 - 1));
+  const all = c.req.query('weeks') === 'all';
+  const weeks = all ? s.roster.signup_weeks_ahead : 2;
+  const days = await buildRoster(db, s, now, all ? lastSignupDay(s, now) : addDays(now, weeks * 7 - 1));
   const open = days.flatMap((d) => d.slots.map((x) => ({ ...x, date: d.date }))).filter((x) => x.open > 0 && !x.past);
   return render(c, 'Shifts that need someone', (
     <CommitteeShell active="Roster" tab="Calendar">
@@ -226,7 +185,7 @@ committee.get('/roster/open', async (c) => {
           </Todo>
         ))}
       </div>
-      {weeks === 2 ? <div><a class="btn" href="/committee/roster/open?weeks=8">Show 8 weeks</a></div> : null}
+      {!all && s.roster.signup_weeks_ahead > 2 ? <div><a class="btn" href="/committee/roster/open?weeks=all">Show {s.roster.signup_weeks_ahead} weeks</a></div> : null}
     </CommitteeShell>
   ));
 });
@@ -236,8 +195,8 @@ committee.get('/roster', async (c) => {
   const alerts = await shiftAlerts(c.env.DB, today(s.gallery.timezone));
   const tz = s.gallery.timezone;
   return render(c, 'Roster', (
-    <CommitteeShell active="Roster" tab="Calendar">
-      <h1>Roster</h1>
+    <CommitteeShell active="Roster" tab="Calendar" wide>
+      <h1 class="visually-hidden">Roster</h1>
       <Flash msg={msg(c)} />
       {alerts.length ? (
         <section class="box">
@@ -249,16 +208,7 @@ committee.get('/roster', async (c) => {
           ))}
         </section>
       ) : null}
-      <section class="box">
-        <div class="row" style="justify-content:space-between"><h2>Next 6 weeks</h2><span class="small muted">Red = still needs someone. Black = nobody came.{edit(c) ? ' Click a shift to change who is on it.' : ''}</span></div>
-        <RosterStrip c={c} />
-        <div class="row">
-          <a class="btn btn-primary btn-sm" href="/committee/roster/open">Shifts that need someone</a>
-          {edit(c) ? <a class="btn btn-sm" href="/committee/add?closed=yes">Close a day</a> : null}
-          <a class="btn btn-sm" href="/committee/settings/hours">Opening hours and shifts</a>
-          <a class="btn btn-sm" href="/committee/settings/roster">Roster rules</a>
-        </div>
-      </section>
+      <RosterMonth c={c} />
     </CommitteeShell>
   ));
 });
@@ -286,13 +236,15 @@ committee.get('/roster/shift', async (c) => {
   const past = date < today(s.gallery.timezone);
   const closed = await closureFor(db, date);
   const people = (await (await onShift(db, 's.date = ? AND s.slot = ? ORDER BY s.created_at', date, slot)).all<OnShift>()).results ?? [];
+  const expected = await expectedOn(db, s, date, slot);
+  const count = people.length + expected.length;
   const max = shiftMax(def);
-  const vols = (await activeVolunteers(db)).filter((v) => !people.some((p) => p.person_id === v.id));
+  const vols = (await activeVolunteers(db)).filter((v) => !people.some((p) => p.person_id === v.id) && !expected.some((p) => p.id === v.id));
   const opt = (v: { id: number; name: string; inducted: number }) => <option value={v.id}>{v.name}{v.inducted ? '' : ' (in induction)'}</option>;
   const tick = <label class="check small"><input type="checkbox" name="tell" value="1" checked />Email them about the change</label>;
   return render(c, 'Change a shift', (
     <CommitteeShell active="Roster" tab="Calendar">
-      <p><a href="/committee/roster">‹ Roster</a></p>
+      <p><a class="btn btn-sm" href={`/committee/roster?month=${date.slice(0, 7)}&day=${date}`}>‹ Roster</a></p>
       <h1>{shiftText(s, date, slot)}</h1>
       <Flash msg={msg(c)} />
       {past ? <p class="muted">This shift has passed, so it can't be changed here.</p> : null}
@@ -301,8 +253,8 @@ committee.get('/roster/shift', async (c) => {
       {closed ? <p><Pill color="mustard">Gallery closed: {closed}</Pill></p> : null}
       <section class="box stack">
         <h2>On this shift</h2>
-        <p class="small muted">{def.volunteers} needed, {max} at most. {people.length} on.</p>
-        {people.length === 0 ? <p class="muted">Nobody yet.</p> : null}
+        <p class="small muted">{def.volunteers} needed, {max} at most. {count} on.</p>
+        {count === 0 ? <p class="muted">Nobody yet.</p> : null}
         {people.map((p) => (
           <div class="todo">
             <div><b>{p.name}</b><small class="muted">{p.source === 'regular' ? 'Regular shift' : p.source === 'swap' ? 'Took it in a swap' : p.source === 'coordinator' ? 'Put on by the committee' : 'Picked it themselves'}{p.inducted ? '' : ' · in induction'}</small></div>
@@ -320,12 +272,21 @@ committee.get('/roster/shift', async (c) => {
             )}
           </div>
         ))}
+        {expected.map((p) => (
+          <div class="todo">
+            <div><b>{p.name}</b><small class="muted">Regular shift</small></div>
+            <form method="post" action={`/committee/roster/regular/${p.regularId}/skip`}>
+              <input type="hidden" name="date" value={date} />
+              <button class="btn btn-sm btn-danger" data-confirm={`Take ${p.name} off this shift?`} data-confirm-text="Only this date changes. They will be emailed if they have an email address." data-confirm-yes="Yes, take off">Take off</button>
+            </form>
+          </div>
+        ))}
         {!past && people.length ? <p class="small muted">Swapping or taking someone off emails the people involved.{people.some((p) => p.source === 'regular') ? ' Taking someone off their regular shift only affects this date.' : ''}</p> : null}
       </section>
       {past ? null : (
         <section class="box stack">
           <h2>Put someone on</h2>
-          {people.length >= max ? (
+          {count >= max ? (
             <p class="muted">This shift is full ({max} at most). To allow more, change Most allowed in <a href="/committee/settings/hours">Opening hours and shifts</a>.</p>
           ) : vols.length === 0 ? <p class="muted">Every volunteer is already on this shift.</p> : (
             <form method="post" action="/committee/roster/shift" class="stack">
@@ -352,12 +313,28 @@ committee.post('/roster/shift', async (c) => {
   const person = await db.prepare('SELECT id, name, email FROM people WHERE id = ? AND active = 1').bind(Number(f.person_id)).first<{ id: number; name: string; email: string | null }>();
   if (!person) return c.redirect(shiftUrl(f.date, f.slot, 'Please choose a volunteer.'));
   const already = await db.prepare('SELECT 1 FROM shift_signups WHERE date = ? AND slot = ? AND person_id = ?').bind(f.date, f.slot, person.id).first();
-  if (already) return c.redirect(shiftUrl(f.date, f.slot, `${person.name} is already on this shift.`));
-  const id = await insertSignupIfRoom(db, f.date, f.slot, person.id, 'coordinator', shiftMax(def));
+  // Places kept for people on their regular shift, further ahead than they are booked in.
+  const expected = await expectedOn(db, s, f.date, f.slot);
+  if (already || expected.some((p) => p.id === person.id)) return c.redirect(shiftUrl(f.date, f.slot, `${person.name} is already on this shift.`));
+  const id = await insertSignupIfRoom(db, f.date, f.slot, person.id, 'coordinator', shiftMax(def) - expected.length);
   if (!id) return c.redirect(shiftUrl(f.date, f.slot, 'That shift is full now.'));
   await audit(db, { personId: me(c).id, action: 'roster.assign', entity: 'shift_signup', entityId: id, after: { date: f.date, slot: f.slot, person: person.id } });
   if (f.tell) await tellPerson(c, person, true, f.date, f.slot);
   return c.redirect(shiftUrl(f.date, f.slot, `${person.name} is on.${f.tell && person.email ? ' They have been emailed.' : ''}`));
+});
+
+/** Take someone off one date of their regular shift, before it has been booked in. */
+committee.post('/roster/regular/:id/skip', async (c) => {
+  if (!edit(c)) return c.redirect('/committee/roster');
+  const db = c.env.DB;
+  const { date = '' } = await form(c);
+  const reg = await db.prepare('SELECT r.id, r.person_id, r.slot, p.name, p.email FROM regular_shifts r JOIN people p ON p.id = r.person_id WHERE r.id = ? AND r.active = 1').bind(Number(c.req.param('id'))).first<{ id: number; person_id: number; slot: string; name: string; email: string | null }>();
+  const on = reg && /^\d{4}-\d{2}-\d{2}$/.test(date) && (await expectedOn(db, c.get('settings'), date, reg.slot)).some((p) => p.regularId === reg.id);
+  if (!on) return c.redirect(withMsg('/committee/roster', 'That person is no longer on that shift.'));
+  await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, date).run();
+  await audit(db, { personId: me(c).id, action: 'roster.unassign', entity: 'regular_shift', entityId: reg.id, before: { date, slot: reg.slot, person: reg.person_id, source: 'regular' } });
+  await tellPerson(c, reg, false, date, reg.slot);
+  return c.redirect(shiftUrl(date, reg.slot, `${reg.name} is off this shift.${reg.email ? ' They have been emailed.' : ''}`));
 });
 
 committee.post('/roster/signup/:id/remove', async (c) => {
@@ -415,28 +392,8 @@ const COMING_UP = {
 
 committee.get('/roster/coming-up', async (c) => {
   const s = c.get('settings');
-  const db = c.env.DB;
   const now = today(s.gallery.timezone);
-  const [events, closures, notes, workshops, signups, entries] = await Promise.all([
-    // Null when the website can't be read: the rest of the list still shows.
-    upcomingEvents(c.env, s, now).catch((e) => { console.error('coming up: website events', e); return null; }),
-    db.prepare('SELECT id, date_from, date_to, reason, show_banner FROM closures WHERE date_to >= ?').bind(now).all<ComingUpRows['closures'][number]>(),
-    db.prepare('SELECT id, date_from, date_to, text FROM day_notes WHERE date_to >= ?').bind(now).all<ComingUpRows['notes'][number]>(),
-    db.prepare('SELECT w.id, w.title, w.date, w.start_time, w.end_time, w.places, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.cancelled_at IS NULL AND w.date >= ?').bind(now).all<ComingUpRows['workshops'][number]>(),
-    db.prepare(`SELECT slot, COUNT(*) n FROM shift_signups WHERE slot LIKE 'x%' AND date >= ? GROUP BY slot`).bind(now).all<{ slot: string; n: number }>(),
-    db.prepare('SELECT e.id, e.title, e.date, e.start, e."end", e.type, e.change_id, e.workshop_id, e.shift_id, w.status AS web_status, w.action AS web_action, w.path FROM calendar_entries e LEFT JOIN website_changes w ON w.id = e.change_id').all<EntryRow>(),
-  ]);
-  const people = new Map((signups.results ?? []).map((r) => [r.slot, r.n]));
-  const items = comingUp({
-    events: events ?? [],
-    eventsRead: !!events,
-    entries: entries.results ?? [],
-    closures: closures.results ?? [],
-    notes: notes.results ?? [],
-    workshops: workshops.results ?? [],
-    shifts: s.extras.map((x) => ({ ...x, people: people.get(`x${x.id}`) ?? 0 })),
-  }, now);
-  const link = (x: ComingUp) => `/committee/entry/${x.kind === 'entry' ? 'event' : x.kind === 'event' ? 'web' : x.kind}/${x.kind === 'event' ? encodeURIComponent(x.file ?? '') : x.id}`;
+  const { items, websiteRead } = await loadComingUp(c.env, s, now);
   return render(c, 'Coming up', (
     <CommitteeShell active="Roster" tab="Coming up">
       <h1>Coming up</h1>
@@ -447,7 +404,7 @@ committee.get('/roster/coming-up', async (c) => {
           <a class="btn btn-big btn-danger" href="/committee/entry/close-today">Close today</a>
         </div>
       ) : null}
-      {events ? null : <div class="notice notice-warn">Website events are missing.</div>}
+      {websiteRead ? null : <div class="notice notice-warn">Website events are missing.</div>}
       <div class="stack">
         {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => (
           <div class="card stack" style="gap:6px">
@@ -461,7 +418,7 @@ committee.get('/roster/coming-up', async (c) => {
                 {canPublish(c) ? <form method="post" action={`/committee/entry/event/${x.id}/publish`} class="stack"><button class="btn">{x.entry.web === 'pending' ? 'Put on website' : 'Take off website'}</button></form> : null}
               </>
             ) : null}
-            <a class="btn" href={link(x)} aria-label={`Open ${x.title}`}>Open</a>
+            <a class="btn" href={entryUrl(x)} aria-label={`Open ${x.title}`}>Open</a>
           </div>
         ))}
       </div>

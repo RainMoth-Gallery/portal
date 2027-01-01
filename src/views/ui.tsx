@@ -190,7 +190,7 @@ export const AddForm: FC<{ title: string; id?: string; open?: boolean; children?
   <details class="add-form" id={id} open={open}><summary class="btn">{title}</summary><div class="stack">{children}</div></details>
 );
 
-export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; children?: Child }> = ({ active, tab, children }) => {
+export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; wide?: boolean; children?: Child }> = ({ active, tab, wide, children }) => {
   const tabs = COMMITTEE_TABS[active]?.filter(([n]) => allowedNav(n));
   return (
     <>
@@ -214,7 +214,7 @@ export const CommitteeShell: FC<{ active: CommitteeSection; tab?: string; childr
           </div>
         </div>
       </header>
-      <main class="page">{children}</main>
+      <main class={wide ? 'page wide' : 'page'}>{children}</main>
       {raw(`<script>(function(){function o(){var d=location.hash&&document.getElementById(location.hash.slice(1));if(d&&d.tagName==='DETAILS')d.open=true}addEventListener('hashchange',o);o()})();</script>`)}
     </>
   );
