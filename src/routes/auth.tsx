@@ -4,6 +4,7 @@ import { raw } from 'hono/html';
 import { getCookie, setCookie } from 'hono/cookie';
 import type { AppEnv } from '../env';
 import { render, form, msg } from '../lib/page';
+import { ownInductionStepsLeft } from './shared';
 import { PhoneShell, Flash } from '../views/ui';
 import { createLoginToken, useLoginToken, useLoginCode, startSession, endSession, setDeviceCookie, requirePerm, rememberEmail, rememberedEmail } from '../lib/auth';
 import { sendTemplate, sendEmail, fill, checkStopLink, parsePrefs, OPTIONAL_EMAILS } from '../lib/email';
@@ -41,7 +42,9 @@ async function landing(c: Context<AppEnv>, pid: number, next: string | null): Pr
   let roles: string[] = [];
   try { roles = JSON.parse(p?.roles ?? '[]'); } catch {}
   if (roles.length === 1 && roles[0] === 'artist') return next?.startsWith('/artist') ? next : '/artist';
-  if (p && !p.inducted && roles.includes('volunteer') && !next?.startsWith('/artist') && !next?.startsWith('/committee')) return '/getting-started';
+  // New volunteers start on Getting started only while they still have their own steps to do.
+  if (p && !p.inducted && roles.includes('volunteer') && !next?.startsWith('/artist') && !next?.startsWith('/committee')
+    && (await ownInductionStepsLeft(c.env.DB, c.get('settings').induction.steps, pid))) return '/getting-started';
   return next && next !== '/' ? next : '/?welcome=1';
 }
 
