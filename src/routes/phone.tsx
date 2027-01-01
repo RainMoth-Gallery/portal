@@ -265,7 +265,7 @@ phone.get('/my-shifts', async (c) => {
       </details>
       <h2 id="away">Time away</h2>
       {(away.results ?? []).map((a) => (
-        <form method="post" action={`/my-shifts/away/${a.id}/delete`} class="card row" style="justify-content:space-between"><span><b>{prettyDate(a.date_from)} – {prettyDate(a.date_to)}</b><br /><small>Regular shifts paused{a.note ? ` · ${a.note}` : ''}</small></span><button class="btn btn-sm">Remove</button></form>
+        <form method="post" action={`/my-shifts/away/${a.id}/delete`} class="card row" style="justify-content:space-between"><span><b>{prettyDate(a.date_from)} – {prettyDate(a.date_to)}</b><br /><small>Regular shifts paused{a.note ? ` · ${a.note}` : ''}</small></span><button class="btn btn-sm btn-danger" data-confirm="Remove this time away?" data-confirm-text={`${prettyDate(a.date_from)} to ${prettyDate(a.date_to)}. Your regular shifts are booked again for those days.`} data-confirm-yes="Yes, remove it">Remove</button></form>
       ))}
       <details class="card"><summary style="min-height:44px;display:flex;align-items:center;font-weight:500">+ Add time away</summary>
         <form method="post" action="/my-shifts/away" class="stack" style="margin-top:10px">
@@ -459,7 +459,7 @@ phone.post('/my-shifts/away', async (c) => {
 phone.post('/my-shifts/away/:id/delete', async (c) => {
   await c.env.DB.prepare('DELETE FROM time_away WHERE id = ? AND person_id = ?').bind(Number(c.req.param('id')), c.get('person')!.id).run();
   await materialiseRegulars(c.env.DB, c.get('settings'));
-  return c.redirect('/my-shifts');
+  return c.redirect(withMsg('/my-shifts', 'Time away removed.'));
 });
 
 // ---------- Membership ----------

@@ -667,7 +667,7 @@ committee.get('/stock', async (c) => {
         {manage && items.length ? (
           <div class="row">
             <button class="btn btn-primary" name="action" value="save">Save changes</button>
-            <button class="btn" name="action" value="return">Return picked pieces to the artist</button>
+            <button class="btn" name="action" value="return" data-confirm="Return the ticked pieces to the artist?" data-confirm-text="They can no longer be sold, and wait on the tablet for the artist to sign for." data-confirm-yes="Yes, return them">Return picked pieces to the artist</button>
           </div>
         ) : null}
         <p class="small muted">Prices and commission can only be changed while a piece is in the gallery. Returned pieces appear on the tablet under Collections for the artist to sign for.</p>

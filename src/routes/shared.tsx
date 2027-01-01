@@ -21,6 +21,9 @@ type C = Context<AppEnv>;
 // ---------- Messages ----------
 type Msg = { id: number; audience: string; body: string; author_id: number; author: string; created_at: string; edited_at: string | null };
 
+/** The start of a message, so the confirm box shows which one is going. */
+const quoted = (body: string) => `“${body.length > 120 ? `${body.slice(0, 120)}…` : body}”`;
+
 /**
  * The message list. On the tablet, `reader` is the volunteer who picked their name ("Who's reading?"):
  * read ticks, "You", edit/delete and posting are all theirs. `query` (e.g. "as=3") is kept on every link and form.
@@ -61,8 +64,8 @@ export async function MessageList({ c, tab, base, compact = false, authorId, rea
                     <Hidden />
                     <label class="field">Message<textarea name="body" required>{m.body}</textarea></label><button class="btn btn-sm btn-primary">Save changes</button>
                   </form>
-                  <form method="post" action={`${base}/${m.id}/done`}><Hidden /><button class="btn btn-sm btn-block">Finished with. Remove it for everyone</button></form>
-                  <form method="post" action={`${base}/${m.id}/delete`}><Hidden /><button class="btn btn-sm btn-block btn-danger">Posted by mistake. Delete it</button></form>
+                  <form method="post" action={`${base}/${m.id}/done`}><Hidden /><button class="btn btn-sm btn-block btn-danger" data-confirm="Remove this message for everyone?" data-confirm-text={quoted(m.body)} data-confirm-yes="Yes, remove it">Finished with. Remove it for everyone</button></form>
+                  <form method="post" action={`${base}/${m.id}/delete`}><Hidden /><button class="btn btn-sm btn-block btn-danger" data-confirm="Delete this message?" data-confirm-text={quoted(m.body)} data-confirm-yes="Yes, delete it">Posted by mistake. Delete it</button></form>
                 </div>
               </details>
             ) : null}
@@ -132,7 +135,7 @@ export async function markDone(c: C, personId: number, base: string) {
   if (!(await canChange(c, id, personId))) return c.redirect(withMsg(base, 'Only the person who wrote it, or the committee, can remove a message.'));
   await c.env.DB.prepare(`UPDATE messages SET done_at = datetime('now'), done_by = ? WHERE id = ?`).bind(personId, id).run();
   await audit(c.env.DB, { personId, action: 'message.done', entity: 'message', entityId: id });
-  return c.redirect(base);
+  return c.redirect(withMsg(base, 'Message removed.'));
 }
 
 export async function unreadMessages(db: D1Database, personId: number): Promise<number> {
