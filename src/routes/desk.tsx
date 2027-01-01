@@ -326,7 +326,7 @@ desk.post('/workshops/:id/walkin', async (c) => {
 desk.get('/mailing-list', (c) => {
   const s = c.get('settings');
   return render(c, 'Friends of the Rain Moth', (
-    <TabletShell title="Friends of the Rain Moth" right="Hand the tablet to the visitor">
+    <TabletShell title="Friends of the Rain Moth" right="Hand the tablet to the visitor" help={false}>
       <div class="tablet-center"><div>
         <img src="/logo.jpg" alt="Rain Moth Gallery" style="width:72px;height:72px;object-fit:contain;margin:0 auto" />
         <h1 class="center" style="font-size:30px">Hear about new exhibitions</h1>
@@ -348,7 +348,7 @@ desk.post('/mailing-list', async (c) => {
   if (!f.consent) return c.redirect('/desk/mailing-list');
   await c.env.DB.prepare(`INSERT INTO mailing_list (first_name, email, postcode, consent_text, source) VALUES (?, ?, ?, ?, 'tablet') ON CONFLICT(email) DO UPDATE SET unsubscribed_at = NULL, consent_text = excluded.consent_text`)
     .bind(f.first_name || null, f.email.toLowerCase(), f.postcode || null, s.privacy.mailing_list_note).run();
-  return render(c, 'Thank you', <TabletShell title="Friends of the Rain Moth"><Done title="Thank you!" text="Please hand the tablet back to the volunteer."><a class="btn btn-big" href="/desk">Volunteer: back to desk home</a></Done></TabletShell>);
+  return render(c, 'Thank you', <TabletShell title="Friends of the Rain Moth" help={false}><Done title="Thank you!" text="Please hand the tablet back to the volunteer."><a class="btn btn-big" href="/desk">Volunteer: back to desk home</a></Done></TabletShell>);
 });
 
 // ---------- PIN-protected committee / treasurer areas ----------
