@@ -103,7 +103,7 @@ export const PhoneShell: FC<{ label: string; back?: string; footer?: Child; area
 );
 
 // ---------- Tablet ----------
-export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; homeHref?: string; children?: Child }> = ({ title, right, home = true, homeHref = '/desk', children }) => (
+export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; homeHref?: string; help?: boolean; children?: Child }> = ({ title, right, home = true, homeHref = '/desk', help = true, children }) => (
   <div class="tablet">
     <header class="topbar">
       <div>
@@ -114,7 +114,7 @@ export const TabletShell: FC<{ title: string; right?: Child; home?: boolean; hom
         )}
       </div>
       <div class="title">{title}</div>
-      <div class="right">{right}</div>
+      <div class="right">{right}{help ? <a class="help btn btn-sm" href="/desk/guides">Help</a> : null}</div>
     </header>
     {children}
   </div>

@@ -235,7 +235,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const unfinished = await unfinishedOpening(c);
     if (unfinished) {
       return render(c, 'Finish opening up', (
-        <TabletShell title="Desk home" home={false} right={teamLabel(c)}>
+        <TabletShell title="Desk home" home={false} help={false} right={teamLabel(c)}>
           <div class="tablet-center"><div class="stack-lg" style="width:min(640px,100%)">
             <h1 style="font-size:34px">The gallery isn't open yet</h1>
             <p style="font-size:20px">{first({ name: unfinished.name })} started opening up but hasn't finished the checklist ({unfinished.next - 1} of {unfinished.total} steps done). Sales and visitors can be recorded once it's finished.</p>
@@ -263,7 +263,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const next = team.length && !day?.closed ? (day?.slots ?? []).find((x) => { const [h, m] = x.start.split(':').map(Number); return h * 60 + m > mins; }) : undefined;
     const newMsgs = unread.length === 1 && team.length === 1 ? <span class="badge">{unread[0].n}</span> : unread.length ? <small>{unread.map((x) => `${first(x.p)} ${x.n} new`).join(', ')}</small> : null;
     return render(c, 'Desk home', (
-      <TabletShell title={prettyDate(date, true)} home={false} right={teamLabel(c)}>
+      <TabletShell title={prettyDate(date, true)} home={false} help={false} right={teamLabel(c)}>
         <main class="desk-simple">
           <h1 class="sr-only">Desk home</h1>
           <Flash msg={msg(c)} />
@@ -881,10 +881,12 @@ export function teamRoutes(desk: Hono<AppEnv>) {
   desk.get('/guides', async (c) => {
     const team = c.get('onShift');
     const list = await guidesFor(c.env.DB, 0);
+    const phone = c.get('settings').gallery.coordinator_phone;
     const perPerson = await Promise.all(team.map(async (p) => ({ p, g: await guidesFor(c.env.DB, p.id) })));
     return render(c, 'Help', (
-      <TabletShell title="Help" right={teamLabel(c)}>
+      <TabletShell title="Help" right={teamLabel(c)} help={false}>
         <div class="tablet-main" style="max-width:900px;margin:0 auto;width:100%">
+          {phone ? <a class="desk-btn olive" href={`tel:${phone.replace(/[^+\d]/g, '')}`} style="min-height:110px"><span>Call the roster coordinator<small>{phone}</small></span></a> : null}
           <a class="desk-btn" href="/desk/report" style="min-height:110px">Someone is hurt or something is broken</a>
           <h1>How do I…?</h1>
           {list.map((g) => {
@@ -904,7 +906,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const states = await Promise.all(team.map(async (p) => ({ p, st: (await guidesFor(c.env.DB, p.id)).find((x) => x.id === id)?.state ?? 'new' })));
     const toSign = states.filter((x) => x.st !== 'read').map((x) => x.p);
     return render(c, g.title, (
-      <TabletShell title="Help" right={teamLabel(c)}>
+      <TabletShell title="Help" right={teamLabel(c)} help={false}>
         <div class="tablet-main" style="max-width:800px;margin:0 auto;width:100%">
           <a class="btn-link" href="/desk/guides">‹ All guides</a>
           <h1>{g.title}</h1>
