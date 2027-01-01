@@ -155,7 +155,7 @@ artist.get('/pre-register', async (c) => {
       <p class="muted">List each piece before drop-off. It makes drop-off much quicker: the committee just checks each one and gives it a number.</p>
       <Flash msg={msg(c)} />
       {expected.map((i: any) => (
-        <div class="row card"><span class="grow"><b>{i.title}</b><br /><small>{money(i.price_cents)}</small></span><form method="post" action={`/artist/pre-register/${i.id}/delete`}><button class="btn btn-sm btn-danger">Remove</button></form></div>
+        <div class="row card"><span class="grow"><b>{i.title}</b><br /><small>{money(i.price_cents)}</small></span><form method="post" action={`/artist/pre-register/${i.id}/delete`}><button class="btn btn-sm btn-danger" data-confirm={`Remove ${i.title}?`} data-confirm-text="It comes off your list of what you're bringing." data-confirm-yes="Yes, remove it">Remove</button></form></div>
       ))}
       <form method="post" class="stack">
         <label class="field">Title<input name="title" required /></label>
@@ -179,5 +179,5 @@ artist.post('/pre-register', async (c) => {
 });
 artist.post('/pre-register/:id/delete', async (c) => {
   await c.env.DB.prepare(`DELETE FROM items WHERE id = ? AND artist_id = ? AND status = 'expected'`).bind(Number(c.req.param('id')), me(c).id).run();
-  return c.redirect('/artist/pre-register');
+  return c.redirect(withMsg('/artist/pre-register', 'Removed.'));
 });

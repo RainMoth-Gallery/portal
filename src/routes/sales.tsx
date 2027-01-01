@@ -6,7 +6,7 @@ import type { AppEnv } from '../env';
 import { render, form, msg, withMsg } from '../lib/page';
 import { TabletShell, Flash, Done, MoneyInput, Pill } from '../views/ui';
 import { requireDevice } from '../lib/auth';
-import { toCents, money, likelyTendered } from '../lib/money';
+import { toCents, money, likelyTendered, unusualCash } from '../lib/money';
 import { addCash } from '../lib/cash';
 import { audit } from '../lib/audit';
 import { nextNumber } from '../lib/numbers';
@@ -86,6 +86,7 @@ sales.get('/', async (c) => {
             <button class="btn btn-primary" style="align-self:end">Add</button>
           </form>
           <Flash msg={msg(c)} kind="warn" />
+          <Flash msg={c.req.query('done') ?? null} />
           <span class="eyebrow" style="color:var(--olive)">Quick items</span>
           <div class="grid3">
             {tiles.map((t: any) => (
@@ -113,11 +114,11 @@ sales.get('/', async (c) => {
               </div>
               <div class="row" style="gap:6px">
                 {l.kind === 'shop' ? <>
-                  <form method="post" action={`/desk/sales/qty/${l.key}`}><input type="hidden" name="d" value="-1" /><button class="btn btn-sm" aria-label="One fewer">−</button></form>
+                  <form method="post" action={`/desk/sales/qty/${l.key}`}><input type="hidden" name="d" value="-1" /><button class="btn btn-sm" aria-label="One fewer" {...(l.qty > 1 ? {} : { 'data-confirm': `Remove ${l.description}?`, 'data-confirm-text': 'It comes off this sale.', 'data-confirm-yes': 'Yes, remove it' })}>−</button></form>
                   <form method="post" action={`/desk/sales/qty/${l.key}`}><input type="hidden" name="d" value="1" /><button class="btn btn-sm" aria-label="One more">+</button></form>
                 </> : null}
                 {l.kind === 'artwork' ? <a class="btn btn-sm" href={`/desk/sales?line=${l.key}`}>{l.redDot ? 'Edit red dot' : 'Buyer collects later?'}</a> : null}
-                <form method="post" action={`/desk/sales/remove/${l.key}`}><button class="btn btn-sm btn-danger">Remove</button></form>
+                <form method="post" action={`/desk/sales/remove/${l.key}`}><button class="btn btn-sm btn-danger" data-confirm={`Remove ${l.description}?`} data-confirm-text="It comes off this sale." data-confirm-yes="Yes, remove it">Remove</button></form>
               </div>
               {editing === l.key ? (
                 <form method="post" action={`/desk/sales/reddot/${l.key}`} class="stack">
@@ -134,7 +135,7 @@ sales.get('/', async (c) => {
           <div class="row" style="justify-content:space-between;font-size:24px"><span>{d.voucher ? 'Still to pay' : 'Total'}</span><b>{money(due)}</b></div>
           {d.lines.length ? <>
             <a class="btn btn-primary btn-big" href="/desk/sales/pay">Pay {money(due)}</a>
-            <form method="post" action="/desk/sales/clear" class="center"><button class="btn-link">Clear all items</button></form>
+            <form method="post" action="/desk/sales/clear" class="center"><button class="btn-link btn-danger" data-confirm="Clear all items?" data-confirm-text={`Everything comes off this sale (${money(total)}).`} data-confirm-yes="Yes, clear them">Clear all items</button></form>
           </> : null}
           {total === 0 && d.lines.length ? <p class="small muted">Total is $0.00.</p> : null}
         </aside>
@@ -201,16 +202,18 @@ sales.post('/qty/:key', async (c) => {
     l.qty = next;
     if (l.qty <= 0) d.lines = d.lines.filter((x) => x !== l);
     await saveDraft(c, d);
+    if (l.qty <= 0) return c.redirect(`/desk/sales?done=${encodeURIComponent(`${l.description} removed.`)}`);
   }
   return c.redirect('/desk/sales');
 });
 
 sales.post('/remove/:key', async (c) => {
   const d = await loadDraft(c);
+  const gone = d.lines.find((x) => x.key === c.req.param('key'));
   d.lines = d.lines.filter((x) => x.key !== c.req.param('key'));
   if (!d.lines.length) d.voucher = null;
   await saveDraft(c, d);
-  return c.redirect('/desk/sales');
+  return c.redirect(gone ? `/desk/sales?done=${encodeURIComponent(`${gone.description} removed.`)}` : '/desk/sales');
 });
 
 sales.post('/reddot/:key', async (c) => {
@@ -227,7 +230,7 @@ sales.post('/reddot/:key', async (c) => {
 
 sales.post('/clear', async (c) => {
   await saveDraft(c, { lines: [], voucher: null });
-  return c.redirect('/desk/sales');
+  return c.redirect(`/desk/sales?done=${encodeURIComponent('All items cleared.')}`);
 });
 
 // Other amount
@@ -556,6 +559,18 @@ sales.get('/cash', async (c) => {
   const due = amountDue(d);
   if (!d.lines.length) return c.redirect('/desk/sales');
   const given = toCents(c.req.query('given'));
+  if (given != null && c.req.query('sure') !== '1' && unusualCash(due, given)) {
+    return render(c, 'Cash', (
+      <TabletShell homeHref="/desk/sales/leave" title="Cash" right={right(c)}>
+        <div class="tablet-center"><div class="stack" style="width:min(560px,100%)">
+          <h1 class="center">Did they give you {money(given)}?</h1>
+          <div class="panel center"><span>To pay</span><div class="big-number">{money(due)}</div></div>
+          <a class="btn btn-primary btn-big" href="/desk/sales/cash">No, type it again</a>
+          <a class="btn btn-big" href={`/desk/sales/cash?given=${(given / 100).toFixed(2)}&sure=1`}>Yes, they gave {money(given)}</a>
+        </div></div>
+      </TabletShell>
+    ));
+  }
   if (given != null && given >= due) {
     return render(c, 'Cash', (
       <TabletShell homeHref="/desk/sales/leave" title="Cash" right={right(c)}>

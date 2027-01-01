@@ -29,6 +29,15 @@ export function likelyTendered(totalCents: number): number[] {
   return [...out].sort((a, b) => a - b).slice(0, 4);
 }
 
+/**
+ * A typed amount of cash far more than the sale needs ($900 for $862): ask before working out the change.
+ * The note buttons above never ask.
+ */
+export function unusualCash(dueCents: number, givenCents: number): boolean {
+  if (givenCents <= dueCents || likelyTendered(dueCents).includes(givenCents)) return false;
+  return givenCents >= 50000 || givenCents - dueCents >= 10000;
+}
+
 /** Artist share of a sale after commission. */
 export function artistShare(priceCents: number, commissionPct: number): number {
   return Math.round(priceCents * (1 - commissionPct / 100));
