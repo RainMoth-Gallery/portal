@@ -73,7 +73,7 @@ website.get('/', async (c) => {
   const on = websiteConnected(c.env);
   const hoursOn = c.get('settings').website.hours_on;
   return render(c, 'Update the website', (
-    <PhoneShell label="Website" back={can(c, 'committee.view') ? '/committee' : '/'}>
+    <PhoneShell label="Website" back={can(c, 'committee.view') ? '/committee/roster' : '/'}>
       <h1>Update the website</h1>
       <Flash msg={msg(c)} kind="info" />
       {!on ? <div class="notice notice-warn">This isn't switched on yet. The committee needs to connect the website first.</div> : null}

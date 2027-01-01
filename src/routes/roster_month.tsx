@@ -107,12 +107,14 @@ export async function RosterMonth({ c }: { c: C }) {
       <div class="cal-bar">
         <button type="button" class="btn btn-sm cal-panel-button" id="panel-button" aria-controls="cal-panel" hidden>Show panel</button>
         <a class="btn btn-sm" href={BASE}>Today</a>
-        {choices.includes(prev) ? <a class="btn btn-sm" href={go(prev)} aria-label={`Earlier: ${monthYear(prev)}`}>‹ {monthName(`${prev}-01`).slice(0, 3)}</a> : null}
-        {choices.includes(next) ? <a class="btn btn-sm" href={go(next)} aria-label={`Later: ${monthYear(next)}`}>{monthName(`${next}-01`).slice(0, 3)} ›</a> : null}
-        <form method="get" action={BASE} class="cal-jump">
-          <select name="month" aria-label="Month" onchange="this.form.submit()">{choices.map((m) => <option value={m} selected={m === month}>{monthYear(m)}</option>)}</select>
-          <noscript><button class="btn btn-sm">Show</button></noscript>
-        </form>
+        <div class="cal-month">
+          {choices.includes(prev) ? <a class="btn btn-sm" href={go(prev)} aria-label={`Earlier: ${monthYear(prev)}`}>‹ {monthName(`${prev}-01`).slice(0, 3)}</a> : null}
+          <form method="get" action={BASE} class="cal-jump">
+            <select name="month" aria-label="Month" onchange="this.form.submit()">{choices.map((m) => <option value={m} selected={m === month}>{monthYear(m)}</option>)}</select>
+            <noscript><button class="btn btn-sm">Show</button></noscript>
+          </form>
+          {choices.includes(next) ? <a class="btn btn-sm" href={go(next)} aria-label={`Later: ${monthYear(next)}`}>{monthName(`${next}-01`).slice(0, 3)} ›</a> : null}
+        </div>
         <ViewSwitch view="month" />
         <a class="btn btn-sm cal-wide" href="/committee/settings/hours">Opening hours</a>
         {edit ? <a class="btn btn-sm btn-primary cal-bar-add" href="/committee/add" data-box>Add to calendar</a> : null}
