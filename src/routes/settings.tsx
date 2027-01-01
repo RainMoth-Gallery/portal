@@ -53,7 +53,7 @@ const ALL_PERMS: [string, string][] = [
   ['applications', 'Artist applications'], ['registers', 'Registers (WWCC, keys)'], ['settings.edit', 'Change settings'],
   ['reports.manage', 'Update maintenance status'], ['incidents.view', 'Read incident reports'], ['child_safety.view', 'Read child safety concerns'],
   ['money.view', 'See money'], ['money.edit', 'Money settings, payouts, adjustments'], ['banking', 'Take cash for banking (tablet PIN)'],
-  ['bank.details', 'Verify artist bank details'], ['website.edit', 'Send website changes for approval'], ['website.publish', 'Put website changes live and approve them'], ['artist.self', 'Artist portal'],
+  ['bank.details', 'Verify artist bank details'], ['website.publish', 'Change the website'], ['artist.self', 'Artist portal'],
   ['roles.edit', 'Change roles and permissions'],
 ];
 
@@ -412,7 +412,7 @@ settingsRoutes.get('/:section', async (c) => {
       ));
     }
     case 'alerts': {
-      const labels: Record<string, string> = { not_opened: 'Gallery not opened on time', lone_volunteer: 'Volunteer hasn’t ended their shift', incidents: 'Incident reports', maintenance: 'Hazards and repairs', child_safety: 'Child safety concerns', banking: 'Cash for banking and takings differences', committee_messages: 'Messages to the committee', applications: 'New artist applications', workshops: 'Workshop sign-ups and cancellations', website: 'Website changes waiting for an OK' };
+      const labels: Record<string, string> = { not_opened: 'Gallery not opened on time', lone_volunteer: 'Volunteer hasn’t ended their shift', incidents: 'Incident reports', maintenance: 'Hazards and repairs', child_safety: 'Child safety concerns', banking: 'Cash for banking and takings differences', committee_messages: 'Messages to the committee', applications: 'New artist applications', workshops: 'Workshop sign-ups and cancellations' };
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Who gets alerts" intro={`Role names or email addresses, separated by commas. Roles: ${Object.keys(s.roles).join(', ')}.`}>
           {Object.keys(DEFAULTS.alerts).map((k) => <F label={labels[k] ?? k} name={k} value={((s.alerts as any)[k] ?? []).join(', ')} />)}

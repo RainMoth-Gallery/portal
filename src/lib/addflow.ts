@@ -2,7 +2,7 @@
 // The answers travel in the address, so the phone's back button works and nothing is saved early.
 import type { DayHours } from './defaults';
 import { toCents } from './money';
-import { EVENT_TYPES } from './website';
+import { EVENT_TYPES, webAddress } from './website';
 import { dayName, prettyTime, toMinutes } from './time';
 
 /** What is being added. Everything after the first question follows from this. */
@@ -10,14 +10,14 @@ export const KINDS = { event: 'Event', shift: 'Extra shift', closed: 'Gallery cl
 export type Kind = keyof typeof KINDS;
 
 export type Answers = Partial<Record<
-  'kind' | 'name' | 'date' | 'last' | 'banner' | 'notify' | 'start' | 'end' | 'notime' | 'public' | 'vol' | 'from' | 'to' | 'count' | 'who' | 'note' | 'nonote' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'places' | 'kids',
+  'kind' | 'name' | 'date' | 'last' | 'banner' | 'notify' | 'start' | 'end' | 'notime' | 'public' | 'vol' | 'from' | 'to' | 'count' | 'who' | 'note' | 'nonote' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'link' | 'places' | 'kids',
   string
 >>;
-export type Step = 'kind' | 'name' | 'date' | 'last' | 'banner' | 'time' | 'public' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'places' | 'kids' | 'vol' | 'hours' | 'count' | 'who' | 'note' | 'email' | 'check';
+export type Step = 'kind' | 'name' | 'date' | 'last' | 'banner' | 'time' | 'public' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'link' | 'places' | 'kids' | 'vol' | 'hours' | 'count' | 'who' | 'note' | 'email' | 'check';
 
 /** What each question sets. Answering it again drops these, and anything that was suggested from them. */
 export const ASKS: Record<Step, (keyof Answers)[]> = {
-  kind: ['kind', 'last', 'banner', 'notify', 'start', 'end', 'notime', 'public', 'vol', 'from', 'to', 'count', 'who', 'note', 'nonote', 'type', 'about', 'photo', 'price', 'book', 'places', 'kids'],
+  kind: ['kind', 'last', 'banner', 'notify', 'start', 'end', 'notime', 'public', 'vol', 'from', 'to', 'count', 'who', 'note', 'nonote', 'type', 'about', 'photo', 'price', 'book', 'link', 'places', 'kids'],
   name: ['name'],
   date: ['date'],
   last: ['last'],
@@ -29,6 +29,7 @@ export const ASKS: Record<Step, (keyof Answers)[]> = {
   photo: ['photo'],
   price: ['price'],
   book: ['book'],
+  link: ['link'],
   places: ['places'],
   kids: ['kids'],
   vol: ['vol'],
@@ -67,13 +68,19 @@ export function outsideHours(day: DayHours | undefined, date: string, start: str
 /** A "full event": a page on the website, and perhaps bookings. */
 export const isEvent = (a: Answers) => a.kind === 'event';
 
-/** A typed price in cents, or null if it isn't one. */
+/** The one price that is words: nobody has to pay it. */
+export const GOLD_COIN = 'Gold coin donation';
+export const isGoldCoin = (v: string | undefined) => v?.toLowerCase() === GOLD_COIN.toLowerCase();
+
+/** A chosen price in cents, or null if it isn't one. */
 export function priceCents(v: string | undefined): number | null {
-  const n = /^free$/i.test(v ?? '') ? 0 : toCents(v ?? '');
+  const n = /^free$/i.test(v ?? '') || isGoldCoin(v) ? 0 : toCents(v ?? '');
   return n == null || n < 0 || n > 1000000 ? null : n;
 }
 /** How the website shows it. */
 export const priceText = (cents: number) => (cents === 0 ? 'Free' : `$${cents % 100 ? (cents / 100).toFixed(2) : cents / 100}`);
+/** The same for a chosen price, which may be a gold coin. */
+export const priceLabel = (v: string) => (isGoldCoin(v) ? GOLD_COIN : priceText(priceCents(v)!));
 
 /** A photo waiting to go with the event (only the add flow's own uploads). */
 export const ADD_PHOTO = /^website\/add-[\w-]+\.jpg$/;
@@ -87,6 +94,7 @@ export function steps(a: Answers): Step[] {
   if (a.kind === 'shift') return [...out, 'public', 'count', 'who', 'note', 'email', 'check'];
   out.push('type', 'about', 'photo', 'price', 'book');
   if (a.book === 'yes') out.push('places', 'kids');
+  if (a.book === 'other') out.push('link');
   out.push('vol');
   if (a.vol === 'yes') out.push('hours', 'count', 'who', 'note', 'email');
   return [...out, 'check'];
@@ -101,7 +109,8 @@ function answered(step: Step, a: Answers): boolean {
     case 'hours': return !!a.from && !!a.to;
     case 'note': return !!a.note || !!a.nonote;
     case 'email': return yesNo(a.notify);
-    case 'banner': case 'public': case 'book': case 'kids': case 'vol': return yesNo(a[step]);
+    case 'book': return yesNo(a.book) || a.book === 'other';
+    case 'banner': case 'public': case 'kids': case 'vol': return yesNo(a[step]);
     case 'check': return false;
     default: return !!a[step];
   }
@@ -128,6 +137,7 @@ export function problem(a: Answers, today: string): { step: Step; message: strin
     if (a.type && !EVENT_TYPES.includes(a.type)) return { step: 'type', message: 'Please choose one.' };
     if (a.photo && a.photo !== 'none' && !ADD_PHOTO.test(a.photo)) return { step: 'photo', message: 'Please choose the photo again.' };
     if (a.price && priceCents(a.price) == null) return { step: 'price', message: 'Please type the price as a number.' };
+    if (a.book === 'other' && a.link && !webAddress(a.link)) return { step: 'link', message: 'That web address doesn’t look right. It should start with https://' };
     if (a.book === 'yes' && a.places && !(Number.isInteger(Number(a.places)) && Number(a.places) >= 1 && Number(a.places) <= 500)) return { step: 'places', message: 'Please type a number of places.' };
   }
   if (needsVolunteers(a)) {

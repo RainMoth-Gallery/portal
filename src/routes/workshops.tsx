@@ -12,12 +12,13 @@ import { audit } from '../lib/audit';
 import { randomToken } from '../lib/crypto';
 import { recipientsFor, sendEmail, sendTemplate } from '../lib/email';
 import { money } from '../lib/money';
+import { GOLD_COIN, isGoldCoin } from '../lib/addflow';
 import { overLimit, clientIp } from '../lib/ratelimit';
 import { nowParts, prettyDate, prettyTime, toMinutes } from '../lib/time';
 import { turnstileOk } from '../lib/turnstile';
 
 type C = Context<AppEnv>;
-type Workshop = { id: number; title: string; date: string; start_time: string | null; end_time: string | null; places: number | null; price_cents: number | null; children: number; cancelled_at: string | null; booked: number };
+type Workshop = { id: number; title: string; date: string; start_time: string | null; end_time: string | null; places: number | null; price_cents: number | null; children: number; cancelled_at: string | null; booked: number; price_text: string | null };
 
 const MAX_AT_ONCE = 4;
 const ORDINAL = ['First', 'Second', 'Third', 'Fourth'];
@@ -25,7 +26,7 @@ const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export const workshops = new Hono<AppEnv>();
 
-const load = (c: C, id: number) => c.env.DB.prepare('SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked FROM workshops w WHERE w.id = ?').bind(id).first<Workshop>();
+const load = (c: C, id: number) => c.env.DB.prepare('SELECT w.*, (SELECT COUNT(*) FROM workshop_bookings b WHERE b.workshop_id = w.id) AS booked, (SELECT json_extract(c.data, \'$.price\') FROM calendar_entries e JOIN website_changes c ON c.id = e.change_id WHERE e.workshop_id = w.id) AS price_text FROM workshops w WHERE w.id = ?').bind(id).first<Workshop>();
 
 const when = (w: Workshop) => `${prettyDate(w.date, true)}${w.start_time ? `, ${prettyTime(w.start_time)}${w.end_time ? ` to ${prettyTime(w.end_time)}` : ''}` : ''}`;
 const priceOf = (c: C, w: Workshop) => w.price_cents ?? c.get('settings').workshops.default_price_cents;
@@ -72,7 +73,7 @@ function signupPage(c: C, w: Workshop, v: Record<string, string> = {}, error: st
       {raw(PLACES_CSS)}
       <div class="stack">
         <h1 style="overflow-wrap:anywhere">{title}</h1>
-        <p>{when(w)}<br />{price ? `${money(price)} each, paid at the gallery` : 'Free'}{free != null ? <><br /><b>{free} {free === 1 ? 'place' : 'places'} left</b></> : null}</p>
+        <p>{when(w)}<br />{price ? `${money(price)} each, paid at the gallery` : isGoldCoin(w.price_text ?? undefined) ? GOLD_COIN : 'Free'}{free != null ? <><br /><b>{free} {free === 1 ? 'place' : 'places'} left</b></> : null}</p>
       </div>
       <Flash msg={error} kind="warn" />
       <form method="post" action={`/workshops/${w.id}`} class="stack">
@@ -168,7 +169,7 @@ workshops.post('/:id{[0-9]+}', async (c) => {
       workshop: w.title,
       when: when(w),
       names,
-      pay: total ? `Please pay ${money(total)} at the gallery, on the day or before.` : 'There is nothing to pay.',
+      pay: total ? `Please pay ${money(total)} at the gallery, on the day or before.` : isGoldCoin(w.price_text ?? undefined) ? 'Please bring a gold coin to donate.' : 'There is nothing to pay.',
       link: `${c.env.BASE_URL}/workshops/cancel?t=${signup}`,
     });
     await sendEmail(c.env, s, await recipientsFor(db, s.alerts.workshops), `Workshop sign-up: ${w.title}, ${prettyDate(w.date, true)}`,

@@ -7,7 +7,7 @@ import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, Flash, Pill, Choices } from '../views/ui';
 import { requireSignIn, requirePerm, can } from '../lib/auth';
 import { canEditCalendar } from '../lib/calendar';
-import { priceCents } from '../lib/addflow';
+import { GOLD_COIN, isGoldCoin, priceCents, priceLabel } from '../lib/addflow';
 import { changeEntry, changeProblem, closeToday, entryOf, getChange, loadEntry, loadWorkshop, removeEntry, sendPending, KINDS, type Entry, type Kind, type Values } from '../lib/entries';
 import { today, prettyDate, prettyTime } from '../lib/time';
 import { randomToken } from '../lib/crypto';
@@ -15,7 +15,7 @@ import { readFile } from '../lib/github';
 import { EVENTS_DIR, EVENT_TYPES, cleanJpeg, readEvent } from '../lib/website';
 import { LIST, calendarUrl } from './roster_shift';
 import { toCsv } from './committee';
-import { canApprove as canPublish, canUse as canUseWebsite, MAX_PHOTO, PhotoShrink } from './website';
+import { canApprove as canPublish, MAX_PHOTO, PhotoShrink } from './website';
 
 type C = Context<AppEnv>;
 const ROSTER = '/committee/roster';
@@ -30,7 +30,7 @@ export const entries = new Hono<AppEnv>();
 entries.use('*', requireSignIn, requirePerm('committee.view'));
 
 const Shell = ({ title, back, children }: { title: string; back: [string, string]; children?: Child }) => (
-  <CommitteeShell active="Roster" tab="Calendar">
+  <CommitteeShell active="Roster">
     <div><a class="btn" href={back[0]}><span aria-hidden="true">‹</span> {back[1]}</a></div>
     <h1 style="overflow-wrap:anywhere">{title}</h1>
     {children}
@@ -71,9 +71,10 @@ entries.get('/web/:file', async (c) => {
   if (!e) return gone(c);
   return render(c, e.title, (
     <Shell title={e.title} back={[home(e.date, c.req.query('from')), 'Roster']}>
+      <Flash msg={msg(c)} kind="warn" />
       <div><Pill color="dark">Website event</Pill></div>
       <Facts rows={[['When', prettyDate(e.date, true)], ['Time', times(e.startTime, e.endTime)], ['Kind', e.type], ['Price', e.price], ['Description', <span style="white-space:pre-wrap;overflow-wrap:anywhere">{e.summary}</span>]]} />
-      {canUseWebsite(c) ? (
+      {canPublish(c) ? (
         <form method="post" action="/website/events" class="stack">
           <input type="hidden" name="file" value={file} />
           <button class="btn btn-big" name="action" value="edit">Change</button>
@@ -207,6 +208,7 @@ entries.get('/:kind/:id', async (c) => {
   const time = data ? times(data.startTime, data.endTime) : times(w?.start_time ?? null, w?.end_time ?? null);
   if (time) rows.push(['Time', time]);
   if (data) rows.push(['Kind', data.type], ['Price', data.price]);
+  if (data?.bookingLink && !w) rows.push(['Booking', <span style="overflow-wrap:anywhere">{data.bookingLink}</span>]);
   if (e.closure) rows.push(['Website banner', e.closure.show_banner ? 'Yes' : 'No']);
   if (w) rows.push(['Booked', `${w.bookings.length}${w.places ? ` of ${w.places}` : ''}${w.children ? ', children' : ''}`]);
   if (x) {
@@ -255,24 +257,25 @@ function current(e: Entry): Values {
   const w = e.workshop;
   const x = e.shift;
   const price = priceCents(d?.price.replace(/^\$/, '') || (w?.price_cents != null ? String(w.price_cents / 100) : ''));
+  const gold = isGoldCoin(d?.price);
   return {
     name: e.title, date: e.date, last: e.last,
     start: d?.startTime ?? w?.start_time ?? '', end: d?.endTime ?? w?.end_time ?? '',
-    type: d?.type ?? '', about: d?.summary ?? '', price: price == null ? '' : String(price / 100),
+    type: d?.type ?? '', about: d?.summary ?? '', price: gold ? GOLD_COIN : price == null ? '' : String(price / 100), link: d?.bookingLink ?? '',
     places: w?.places ? String(w.places) : '', kids: w?.children ? '1' : '',
     from: x?.start ?? '', to: x?.end ?? '', volunteers: x ? String(x.volunteers) : '', max: x?.max ? String(x.max) : '', note: x?.note ?? '',
     public: x?.public ? '1' : '', banner: e.closure?.show_banner ? '1' : '', notify: '1',
   };
 }
 
-type Field = 'name' | 'date' | 'time' | 'type' | 'about' | 'photo' | 'price' | 'places' | 'shift' | 'volunteers' | 'note' | 'website' | 'banner';
+type Field = 'name' | 'date' | 'time' | 'type' | 'about' | 'photo' | 'price' | 'link' | 'places' | 'shift' | 'volunteers' | 'note' | 'website' | 'banner';
 /** The answers each question sets. */
 const ASKS: Record<Field, (keyof Values)[]> = {
-  name: ['name'], date: ['date', 'last'], time: ['start', 'end'], type: ['type'], about: ['about'], photo: ['nophoto'], price: ['price'],
+  name: ['name'], date: ['date', 'last'], time: ['start', 'end'], type: ['type'], about: ['about'], photo: ['nophoto'], price: ['price'], link: ['link'],
   places: ['places', 'kids'], shift: ['from', 'to'], volunteers: ['volunteers', 'max'], note: ['note'], website: ['public'], banner: ['banner'],
 };
 /** The questions that change what the website says. */
-const ON_WEBSITE: Field[] = ['name', 'date', 'time', 'type', 'about', 'photo', 'price'];
+const ON_WEBSITE: Field[] = ['name', 'date', 'time', 'type', 'about', 'photo', 'price', 'link'];
 const page = (e: Entry) => (e.web && e.web.state !== 'off' ? e.web.data : null);
 const imageUrl = (c: C, image: string) => (image.startsWith('/') ? c.get('settings').gallery.website + image : image);
 
@@ -283,7 +286,9 @@ function fields(e: Entry): [Field, string, string][] {
   const out: [Field, string, string][] = [['name', 'Name', e.title], ['date', 'Date', range(e.date, e.last)]];
   if (d || e.workshop) out.push(['time', 'Time', times(v.start ?? null, v.end ?? null) || 'Not set']);
   if (d) out.push(['type', 'Kind of event', d.type], ['about', 'Description', d.summary], ['photo', 'Photo', d.image ? 'Has a photo' : 'No photo']);
-  if (d || e.workshop) out.push(['price', 'Price', v.price ? (v.price === '0' ? 'Free' : `$${v.price}`) : d?.price || 'Not set']);
+  if (d || e.workshop) out.push(['price', 'Price', v.price ? priceLabel(v.price) : d?.price || 'Not set']);
+  // Bookings taken here are the Bookings button's job.
+  if (d && !e.workshop) out.push(['link', 'Booking on another website', d.bookingLink || 'No']);
   if (e.workshop) out.push(['places', 'Places', `${v.places || 'No limit'}${v.kids ? ', children' : ''}`]);
   if (e.shift) out.push(['shift', 'Shift times', times(e.shift.start, e.shift.end)], ['volunteers', 'Volunteers', String(e.shift.volunteers)], ['note', 'Note for volunteers', e.shift.note || 'None']);
   if (e.kind === 'shift') out.push(['website', 'On the website', e.shift?.public ? 'Extra opening' : 'No']);
@@ -325,7 +330,8 @@ function questionPage(c: C, e: Entry, field: Field, v: Values, error: string | n
         ) : null}
         {field === 'type' ? <Choices name="type" options={EVENT_TYPES} cols={1} selected={v.type} required /> : null}
         {field === 'about' ? <textarea name="about" rows={8} maxlength={1000} required aria-label="Description">{v.about}</textarea> : null}
-        {field === 'price' ? <label class="field">Dollars<input name="price" inputmode="decimal" autocomplete="off" required value={v.price} /></label> : null}
+        {field === 'price' ? <label class="field">Dollars<input name="price" inputmode="decimal" autocomplete="off" required value={isGoldCoin(v.price) ? '' : v.price} /></label> : null}
+        {field === 'link' ? <label class="field">Web address<input name="link" maxlength={300} inputmode="url" autocomplete="off" placeholder="https://" value={v.link} /></label> : null}
         {field === 'places' ? (
           <>
             <label class="field">Places<input type="number" name="places" min={1} max={500} required value={v.places} /></label>
@@ -358,6 +364,7 @@ function questionPage(c: C, e: Entry, field: Field, v: Values, error: string | n
         {email ? <label class="check tap"><input type="checkbox" name="notify" value="1" checked={!!v.notify} />{email}</label> : null}
         {error ? <div class="notice notice-warn" role="alert">{error}</div> : null}
         <button class="btn btn-primary btn-big" id="next">{d && ON_WEBSITE.includes(field) ? 'Save and update website' : 'Save'}</button>
+        {field === 'price' ? [GOLD_COIN, 'Free'].map((x) => <button class="btn btn-big" name="word" value={x} formnovalidate>{x}</button>) : null}
         {field === 'photo' && image ? <button class="btn btn-big btn-danger" name="nophoto" value="1">Take the photo off</button> : null}
       </form>
       {field === 'photo' ? <PhotoShrink /> : null}
@@ -406,6 +413,9 @@ entries.post('/:kind/:id/change/:field', async (c) => {
   const v: Values = current(e);
   delete v.notify;
   for (const k of ASKS[field]) v[k] = posted[k];
+  // The "Gold coin donation" and "Free" buttons.
+  const { word } = posted as Record<string, string>;
+  if (field === 'price' && word) v.price = word === GOLD_COIN ? GOLD_COIN : '0';
   if (posted.notify) v.notify = posted.notify;
   if (v.about) v.about = v.about.replace(/\r\n/g, '\n').slice(0, 1000);
   if (v.note) v.note = v.note.slice(0, 300);

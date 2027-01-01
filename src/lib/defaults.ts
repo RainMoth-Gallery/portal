@@ -108,7 +108,6 @@ export const DEFAULTS = {
     committee_messages: ['committee'],
     applications: ['committee'],
     workshops: ['committee'],
-    website: ['committee'],
   },
   // Roles → permissions. Add roles here without code changes.
   roles: {
@@ -119,7 +118,6 @@ export const DEFAULTS = {
     secretary: ['incidents.view', 'roles.edit'],
     roster_coordinator: ['roster.manage', 'committee.view'],
     child_safe_officer: ['child_safety.view', 'registers'],
-    website_editor: ['website.edit'],
     artist: ['artist.self'],
   } as Record<string, string[]>,
   guides: { drive_subfolder: 'Guides', categories: ['Opening & closing', 'Sales & money', 'Artworks', 'Visitor info', 'Emergencies'], must_read_reminder_days: 7 },

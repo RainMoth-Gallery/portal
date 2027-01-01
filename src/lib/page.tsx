@@ -25,7 +25,7 @@ const ACCESS: [RegExp, AccessInfo][] = [
   [/^\/committee\/settings/, { who: COMMITTEE, detail: 'Money settings: Treasurer only. Every change is logged.' }],
   [/^\/committee/, { who: COMMITTEE, detail: 'Volunteers never see committee pages.' }],
   [/^\/membership/, { who: 'Every signed-in volunteer, artist and committee member', detail: 'Each person sees only their own membership.' }],
-  [/^\/website/, { who: 'Website editors, and the committee', detail: 'What a website editor sends waits for the committee’s OK.' }],
+  [/^\/website/, { who: 'The committee', detail: 'Changes made to rainmoth.org lately, with Undo.' }],
   [/^\/artist/, { who: 'Artists. Each sees only their own work', detail: 'Full bank details are never shown, even to the artist.' }],
   [/^\/getting-started/, { who: 'New volunteers, until the committee signs them off', detail: 'Existing volunteers never see this.' }],
   [/^\//, { who: PHONE, detail: 'Shift tasks, sales and visitors are not shown on phones.' }],
