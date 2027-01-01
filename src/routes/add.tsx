@@ -1,5 +1,7 @@
 /** @jsxImportSource hono/jsx */
-// The committee's "Add to calendar": one question per screen, then check and save.
+// The committee's "Add to calendar": one question at a time, then check and save.
+// On a computer or tablet the questions show in a box on the month calendar (box=1 asks for just
+// that part). An event's own questions, from its kind on, and everything on a phone are full pages.
 import { Hono, type Context } from 'hono';
 import type { Child } from 'hono/jsx';
 import type { AppEnv } from '../env';
@@ -7,7 +9,8 @@ import { render, form, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm } from '../lib/auth';
 import { canEditCalendar, createClosure, createNote, createOneOff, activeVolunteers, rosteredEmails } from '../lib/calendar';
-import { ADD_PHOTO, ASKS, isEvent, needsVolunteers, nextStep, outsideHours, priceCents, priceText, problem, steps, type Answers, type Step } from '../lib/addflow';
+import { ADD_PHOTO, ASKS, KINDS, isEvent, needsVolunteers, nextStep, outsideHours, priceCents, priceText, problem, steps, type Answers, type Step } from '../lib/addflow';
+import { calendarUrl } from './roster_shift';
 import { closureFor } from '../lib/roster';
 import { createEventEntry } from '../lib/entries';
 import { randomToken } from '../lib/crypto';
@@ -18,12 +21,14 @@ import { today, prettyDate, prettyTime, weekday } from '../lib/time';
 
 type C = Context<AppEnv>;
 const BASE = '/committee/add';
-const DONE = '/committee/roster/coming-up';
-const KEYS = ['name', 'date', 'closed', 'last', 'banner', 'notify', 'start', 'end', 'notime', 'public', 'vol', 'from', 'to', 'count', 'max', 'note', 'who', 'type', 'about', 'photo', 'price', 'book', 'places', 'kids'] as const;
+const ROSTER = '/committee/roster';
+/** The calendar, where the thing being added will show. */
+const calendar = (a: Answers) => (/^\d{4}-\d{2}-\d{2}$/.test(a.date ?? '') ? calendarUrl(a.date!) : ROSTER);
+const KEYS = [...new Set(Object.values(ASKS).flat())];
 
 export const addFlow = new Hono<AppEnv>();
 addFlow.use('*', requireSignIn, requirePerm('committee.view'), async (c, next) => {
-  if (!canEditCalendar(c)) return c.redirect(DONE);
+  if (!canEditCalendar(c)) return c.redirect(ROSTER);
   await next();
 });
 
@@ -35,12 +40,15 @@ function clean(get: (k: string) => string | undefined): Answers {
   }
   if (a.name) a.name = a.name.slice(0, 120);
   if (a.about) a.about = a.about.replace(/\r\n/g, '\n').slice(0, 1000);
+  if (a.nonote) delete a.note;
   if (a.note) a.note = a.note.slice(0, 300);
+  // The ticked volunteers, or 'none'.
+  if (a.who) a.who = [...new Set(a.who.split(',').map(Number).filter((n) => n > 0))].join(',') || 'none';
   return a;
 }
 
 const url = (a: Answers, at?: Step) => `${BASE}?${new URLSearchParams({ ...(a as Record<string, string>), ...(at ? { at } : {}) })}`;
-const lined = (a: Answers) => [...new Set((a.who ?? '').split(',').map(Number).filter(Boolean))];
+const lined = (a: Answers) => (a.who ?? '').split(',').map(Number).filter(Boolean);
 const count = (v: string | undefined, fallback: number) => Math.min(6, Math.max(1, Number(v) || fallback));
 const times = (a: string, b: string) => `${prettyTime(a)} – ${prettyTime(b)}`;
 
@@ -50,17 +58,11 @@ function hoursFor(c: C, a: Answers) {
   return outsideHours(c.get('settings').hours[weekday(a.date)], a.date, a.start, a.end);
 }
 
-/** The volunteer shift these answers make. An extra opening is listed with the times given. */
+/** The volunteer shift these answers make. An extra shift has the times given; an event's can be different. */
 function shiftFrom(a: Answers) {
   const volunteers = count(a.count, 1);
   const who = lined(a);
-  return {
-    start: (a.public === 'yes' ? a.start : a.from)!,
-    end: (a.public === 'yes' ? a.end : a.to)!,
-    volunteers,
-    max: Math.min(6, Math.max(volunteers, who.length, count(a.max, volunteers))),
-    who,
-  };
+  return { start: (a.kind === 'shift' ? a.start : a.from)!, end: (a.kind === 'shift' ? a.end : a.to)!, volunteers, max: Math.min(6, Math.max(volunteers, who.length)), who };
 }
 
 /** Hidden copies of the answers this question doesn't change. */
@@ -68,12 +70,24 @@ const Carry = ({ a, step }: { a: Answers; step: Step | 'none' }) => (
   <>{Object.entries(a).filter(([k]) => step === 'none' || !ASKS[step].includes(k as keyof Answers)).map(([k, v]) => <input type="hidden" name={k} value={v} />)}</>
 );
 
-const Question = ({ a, step, title, children }: { a: Answers; step: Step; title: string; children?: Child }) => (
+type Ask = { a: Answers; step: Step; box: boolean };
+const Title = ({ box, children }: { box: boolean; children?: Child }) => (box ? <h2 id="shift-title">{children}</h2> : <h1>{children}</h1>);
+
+const Question = ({ a, step, box, title, children }: Ask & { title: string; children?: Child }) => (
   <form method="get" action={BASE} class="stack-lg">
     <Carry a={a} step={step} />
-    <h1>{title}</h1>
+    <Title box={box}>{title}</Title>
     {children}
   </form>
+);
+
+const YesNo = ({ name, title, ...ask }: Ask & { name: string; title: string }) => (
+  <Question {...ask} title={title}>
+    <div class="stack">
+      <Choice name={name} value="yes">Yes</Choice>
+      <Choice name={name} value="no">No</Choice>
+    </div>
+  </Question>
 );
 
 const Next = () => <button class="btn btn-primary btn-big btn-block">Next</button>;
@@ -89,96 +103,98 @@ addFlow.get('/', async (c) => {
   // Ticked volunteers arrive as who=1&who=2 and travel on as who=1,2.
   const a = clean((k) => (k === 'who' ? params.who?.join(',') : params[k]?.[0]));
   if (c.req.query('free')) a.price = '0';
-  if (a.public === 'event' && !canPublish(c)) delete a.public;
-  const hours = hoursFor(c, a);
-  const path = steps(a, !!hours.outside);
+  if (a.kind === 'event' && !canPublish(c)) delete a.kind;
+  const path = steps(a);
   const wrong = problem(a, now);
   const asked = c.req.query('at') as Step | undefined;
-  const step = wrong?.step ?? (asked && path.includes(asked) ? asked : nextStep(a, !!hours.outside));
+  const step = wrong?.step ?? (asked && path.includes(asked) ? asked : nextStep(a));
+  const box = !!c.req.query('box');
+  // The box leaves an event's own questions to the full page.
+  if (box && a.kind === 'event' && path.indexOf(step) > path.indexOf('time')) return c.redirect(url(a, asked ? step : undefined));
   const prev = path[path.indexOf(step) - 1];
-  const body = await screen(c, a, step, hours, now);
+  const body = await screen(c, { a, step, box }, now);
+  const message = wrong?.message ?? c.req.query('msg');
+  const about = step === 'check' ? '' : [step !== 'name' ? a.name : '', a.date && step !== 'date' ? prettyDate(a.date, true) : ''].filter(Boolean).join(' · ');
+  if (box) {
+    return c.html(
+      <div class="shift-body">
+        <div class="shift-head">
+          {prev ? <a class="btn btn-sm" href={url(a, prev)} data-step>‹ Back</a> : <span />}
+          <button type="button" class="btn btn-sm" data-close>Close</button>
+        </div>
+        {about ? <p class="muted">{about}</p> : null}
+        <Flash msg={message} kind="warn" />
+        {body}
+      </div>,
+    );
+  }
   return render(c, 'Add to calendar', (
-    <PhoneShell label="Add to calendar" back={prev ? url(a, prev) : DONE}>
-      {step !== 'what' && step !== 'check' ? <p class="muted">{a.name} · {prettyDate(a.date!, true)}</p> : null}
-      <Flash msg={wrong?.message ?? c.req.query('msg')} kind="warn" />
+    <PhoneShell label="Add to calendar" back={prev ? url(a, prev) : calendar(a)}>
+      {about ? <p class="muted">{about}</p> : null}
+      <Flash msg={message} kind="warn" />
       {body}
     </PhoneShell>
   ));
 });
 
-async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hoursFor>, now: string) {
-  const db = c.env.DB;
-  if (step === 'what') {
+async function screen(c: C, ask: Ask, now: string) {
+  const { a, step } = ask;
+  if (step === 'kind') {
     return (
-      <Question a={a} step={step} title="What is it?">
-        <label class="field">Name<input name="name" required maxlength={120} value={a.name} autocomplete="off" /></label>
+      <Question {...ask} title="What are you adding?">
+        <div class="stack">{Object.entries(KINDS).filter(([k]) => k !== 'event' || canPublish(c)).map(([k, label]) => <Choice name="kind" value={k}>{label}</Choice>)}</div>
+      </Question>
+    );
+  }
+  if (step === 'name') {
+    const closed = a.kind === 'closed';
+    return (
+      <Question {...ask} title={closed ? 'Why is the gallery closed?' : a.kind === 'note' ? 'What does the note say?' : 'What is it called?'}>
+        <label class="field">{closed ? 'Reason' : a.kind === 'note' ? 'Note' : 'Name'}<input name="name" required maxlength={120} value={a.name} autocomplete="off" /></label>
+        <Next />
+      </Question>
+    );
+  }
+  if (step === 'date') {
+    return (
+      <Question {...ask} title={a.kind === 'closed' ? 'First day closed?' : 'Which day?'}>
         <label class="field">Date<input type="date" name="date" required min={now} value={a.date ?? now} /></label>
         <Next />
       </Question>
     );
   }
-  if (step === 'closed') {
+  if (step === 'last') {
     return (
-      <Question a={a} step={step} title="Is the gallery closed?">
-        <div class="stack">
-          <Choice name="closed" value="yes">Yes, closed</Choice>
-          <Choice name="closed" value="no">No</Choice>
-        </div>
-      </Question>
-    );
-  }
-  if (step === 'closure') {
-    const first = !a.last;
-    return (
-      <Question a={a} step={step} title="Closed until?">
-        <label class="field">Last day<input type="date" name="last" required min={a.date} value={a.last ?? a.date} /></label>
-        <label class="check tap"><input type="checkbox" name="banner" value="1" checked={first || !!a.banner} />Show a banner on the website</label>
-        <label class="check tap"><input type="checkbox" name="notify" value="1" checked={first || !!a.notify} />Email rostered volunteers</label>
+      <Question {...ask} title={a.kind === 'closed' ? 'Last day closed?' : 'Last day?'}>
+        <label class="field">Date<input type="date" name="last" required min={a.date} value={a.last ?? a.date} /></label>
         <Next />
       </Question>
     );
   }
+  if (step === 'banner') return <YesNo {...ask} name="banner" title="Show a banner on the website?" />;
   if (step === 'time') {
     return (
-      <Question a={a} step={step} title="What time?">
+      <Question {...ask} title="What time?">
         <div class="stack">
           <label class="field">Start<input type="time" name="start" required value={a.start} /></label>
           <label class="field">Finish<input type="time" name="end" required value={a.end} /></label>
         </div>
         <Next />
-        <button class="btn btn-big btn-block" name="notime" value="1" formnovalidate>No set time</button>
+        {a.kind === 'note' ? <button class="btn btn-big btn-block" name="notime" value="1" formnovalidate>No set time</button> : null}
       </Question>
     );
   }
-  if (step === 'until') {
-    return (
-      <Question a={a} step={step} title="Until when?">
-        <label class="field">Last day<input type="date" name="last" required min={a.date} value={a.last ?? a.date} /></label>
-        <Next />
-      </Question>
-    );
-  }
-  if (step === 'public') {
-    return (
-      <Question a={a} step={step} title="On the website?">
-        <div class="stack">
-          <Choice name="public" value="no">No</Choice>
-          <Choice name="public" value="yes">Just list the opening hours</Choice>
-          {canPublish(c) ? <Choice name="public" value="event">Full event</Choice> : null}
-        </div>
-      </Question>
-    );
-  }
+  if (step === 'public') return <YesNo {...ask} name="public" title="Show on the website as open?" />;
   if (step === 'type') {
     return (
-      <Question a={a} step={step} title="What kind?">
+      <Question {...ask} title="What kind?">
         <div class="stack">{EVENT_TYPES.map((t) => <Choice name="type" value={t}>{t}</Choice>)}</div>
       </Question>
     );
   }
   if (step === 'about') {
     return (
-      <Question a={a} step={step} title="Description">
+      <Question {...ask} title="Description">
         <textarea name="about" rows={7} maxlength={1000} required aria-label="Description">{a.about}</textarea>
         <Next />
       </Question>
@@ -190,7 +206,7 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
       <>
         <form method="post" action={`${BASE}/photo`} enctype="multipart/form-data" class="stack-lg">
           <Carry a={a} step="none" />
-          <h1>Photo</h1>
+          <Title box={ask.box}>Photo</Title>
           <img id="preview" src={photo ?? undefined} hidden={!photo} alt="The photo that will be used" style="width:100%;max-height:320px;object-fit:contain;border-radius:12px" />
           <input type="file" id="file" name="file" accept="image/*" class="visually-hidden" />
           <label for="file" class="btn btn-big">{photo ? 'Choose a different photo' : 'Choose a photo'}</label>
@@ -204,80 +220,71 @@ async function screen(c: C, a: Answers, step: Step, hours: ReturnType<typeof hou
   }
   if (step === 'price') {
     return (
-      <Question a={a} step={step} title="Price">
+      <Question {...ask} title="Price">
         <label class="field">Dollars<input name="price" required inputmode="decimal" autocomplete="off" value={a.price} /></label>
         <Next />
         <button class="btn btn-big btn-block" name="free" value="1" formnovalidate>Free</button>
       </Question>
     );
   }
-  if (step === 'book') {
-    return (
-      <Question a={a} step={step} title="Bookings here?">
-        <div class="stack">
-          <Choice name="book" value="yes">Yes</Choice>
-          <Choice name="book" value="no">No</Choice>
-        </div>
-      </Question>
-    );
-  }
+  if (step === 'book') return <YesNo {...ask} name="book" title="Take bookings here?" />;
   if (step === 'places') {
     return (
-      <Question a={a} step={step} title="How many places?">
+      <Question {...ask} title="How many places?">
         <label class="field">Places<input type="number" name="places" min={1} max={500} required value={a.places ?? String(c.get('settings').workshops.default_places)} /></label>
-        <label class="check tap"><input type="checkbox" name="kids" value="1" checked={!!a.kids} />For children</label>
         <Next />
       </Question>
     );
   }
-  if (step === 'ask') {
+  if (step === 'kids') return <YesNo {...ask} name="kids" title="Is it for children?" />;
+  const hours = hoursFor(c, a);
+  if (step === 'vol') return <YesNo {...ask} name="vol" title={`${hours.outside ? `${hours.outside} ` : ''}Do you need extra volunteers?`} />;
+  if (step === 'hours') {
     return (
-      <Question a={a} step={step} title="Extra volunteers?">
+      <Question {...ask} title="When are volunteers needed?">
         <div class="stack">
-          <Choice name="vol" value="yes">Yes</Choice>
-          <Choice name="vol" value="no">No</Choice>
+          <label class="field">Start<input type="time" name="from" required value={a.from ?? hours.from} /></label>
+          <label class="field">Finish<input type="time" name="to" required value={a.to ?? hours.to} /></label>
         </div>
+        <Next />
       </Question>
     );
   }
-  if (step === 'volunteers') {
-    const listed = a.public === 'yes';
-    const from = a.from ?? hours.from;
-    const to = a.to ?? hours.to;
-    // A shift that runs longer than the event still says when the event is.
-    const note = a.note ?? (!a.count && !listed && (from !== a.start || to !== a.end) ? `${a.name}: ${times(a.start!, a.end!)}` : '');
+  if (step === 'count') {
+    return (
+      <Question {...ask} title="How many volunteers?">
+        <div class="grid3">{['1', '2', '3', '4', '5', '6'].map((n) => <Choice name="count" value={n}>{n}</Choice>)}</div>
+      </Question>
+    );
+  }
+  if (step === 'who') {
     const who = lined(a);
-    const vols = await activeVolunteers(db);
     return (
-      <Question a={a} step={step} title={hours.outside ? `${hours.outside} Who will be there?` : 'Extra volunteers'}>
-        {listed ? null : (
-          <div class="stack">
-            <label class="field">From<input type="time" name="from" required value={from} /></label>
-            <label class="field">To<input type="time" name="to" required value={to} /></label>
-          </div>
-        )}
-        <div class="stack">
-          <label class="field">How many<input type="number" name="count" min={1} max={6} required value={a.count ?? '2'} /></label>
-          <label class="field">Most allowed<input type="number" name="max" min={1} max={6} value={a.max ?? '3'} /></label>
+      <Question {...ask} title="Is anyone already lined up?">
+        <div class="pick-list">
+          {(await activeVolunteers(c.env.DB)).map((v) => <label class="check tap"><input type="checkbox" name="who" value={String(v.id)} checked={who.includes(v.id)} />{v.name}{v.inducted ? '' : ' (in induction)'}</label>)}
         </div>
-        <details class="card" open={who.length > 0}>
-          <summary class="tap"><b>Anyone already lined up?</b></summary>
-          <div class="stack" style="margin-top:12px">
-            {vols.map((v) => <label class="check tap"><input type="checkbox" name="who" value={String(v.id)} checked={who.includes(v.id)} />{v.name}{v.inducted ? '' : ' (in induction)'}</label>)}
-          </div>
-        </details>
-        <label class="field">Note for volunteers (optional)<textarea name="note" rows={2} maxlength={300}>{note}</textarea></label>
-        <label class="check tap"><input type="checkbox" name="notify" value="1" checked={!a.count || !!a.notify} />Email volunteers</label>
-        <button class="btn btn-primary btn-big btn-block" name="vol" value="yes">Next</button>
-        {listed ? null : <button class="btn btn-big btn-block" name="vol" value="no" formnovalidate>No extra volunteers</button>}
+        <button class="btn btn-primary btn-big btn-block" name="who" value="none">Next</button>
       </Question>
     );
   }
-  return check(c, a);
+  if (step === 'note') {
+    // A shift that runs longer than the event still says when the event is.
+    const note = a.note ?? (isEvent(a) && (a.from !== a.start || a.to !== a.end) ? `${a.name}: ${times(a.start!, a.end!)}` : '');
+    return (
+      <Question {...ask} title="A note for volunteers?">
+        <textarea name="note" rows={3} maxlength={300} required aria-label="Note for volunteers">{note}</textarea>
+        <Next />
+        <button class="btn btn-big btn-block" name="nonote" value="1" formnovalidate>No note</button>
+      </Question>
+    );
+  }
+  if (step === 'email') return <YesNo {...ask} name="notify" title={a.kind === 'closed' ? 'Email the volunteers on those days?' : 'Email volunteers?'} />;
+  return check(c, ask);
 }
 
 /** Everything that is about to be saved, and who will be emailed. */
-async function check(c: C, a: Answers) {
+async function check(c: C, { a, box }: Ask) {
   const db = c.env.DB;
   const date = a.date!;
   const rows: [string, Child][] = [];
@@ -285,22 +292,22 @@ async function check(c: C, a: Answers) {
   let warning: string | null = null;
   const range = (to: string) => `${prettyDate(date, true)}${to !== date ? ` – ${prettyDate(to, true)}` : ''}`;
 
-  if (a.closed === 'yes') {
+  if (a.kind === 'closed') {
     pill = <Pill color="red">Closed</Pill>;
-    const n = a.notify ? (await rosteredEmails(db, date, a.last!)).length : 0;
-    rows.push(['When', range(a.last!)], ['Website banner', a.banner ? 'Yes' : 'No'], ['Email', n ? `${n} rostered volunteer${n === 1 ? '' : 's'}` : 'Nobody']);
+    const n = a.notify === 'yes' ? (await rosteredEmails(db, date, a.last!)).length : 0;
+    rows.push(['When', range(a.last!)], ['Website banner', a.banner === 'yes' ? 'Yes' : 'No'], ['Email', n ? `${n} rostered volunteer${n === 1 ? '' : 's'}` : 'Nobody']);
   } else {
     const event = isEvent(a);
     const volunteers = needsVolunteers(a);
     pill = event ? <Pill color="dark">{a.type}</Pill>
-      : volunteers ? <Pill color="olive">{a.public === 'yes' ? 'Also open, on the website' : 'Extra volunteers'}</Pill>
-      : <Pill color="grey">What’s on</Pill>;
+      : volunteers ? <Pill color="olive">Extra shift</Pill>
+      : <Pill color="grey">Note</Pill>;
     rows.push(['When', range(a.notime ? a.last! : date)]);
     if (event) {
       rows.push(
         ['Time', times(a.start!, a.end!)],
         ['Price', priceText(priceCents(a.price)!)],
-        ['Bookings', a.book === 'yes' ? `${a.places} places${a.kids ? ', children' : ''}` : 'No'],
+        ['Bookings', a.book === 'yes' ? `${a.places} places${a.kids === 'yes' ? ', children' : ''}` : 'No'],
         ['Website', 'Publishes now'],
         ['Description', <span style="white-space:pre-wrap;overflow-wrap:anywhere">{a.about}</span>],
       );
@@ -312,12 +319,12 @@ async function check(c: C, a: Answers) {
       const shift = shiftFrom(a);
       const on = (await activeVolunteers(db)).filter((v) => shift.who.includes(v.id));
       const need = Math.max(0, shift.volunteers - on.length);
-      const told = !a.notify || closed ? [] : [...on.filter((v) => v.email).map((v) => v.name), ...(need ? [on.length ? 'all other volunteers' : 'All volunteers'] : [])];
+      const told = a.notify !== 'yes' || closed ? [] : [...on.filter((v) => v.email).map((v) => v.name), ...(need ? [on.length ? 'all other volunteers' : 'All volunteers'] : [])];
       rows.push(
-        [a.public === 'yes' ? 'Open' : 'Shift', times(shift.start, shift.end)],
+        [event ? 'Volunteers' : 'Time', times(shift.start, shift.end)],
         ['On it', on.length ? on.map((v) => v.name).join(', ') : 'Nobody yet'],
         ['Still needed', String(need)],
-        ['Most allowed', String(shift.max)],
+        ...(event ? [] : [['Website', a.public === 'yes' ? 'Shown as open' : 'No'] as [string, Child]]),
         ['Email', told.join(', ') || 'Nobody'],
       );
       if (a.note) rows.push(['Note', a.note]);
@@ -328,7 +335,7 @@ async function check(c: C, a: Answers) {
     <form method="post" action={BASE} class="stack-lg" onsubmit="if(this.sent)return false;this.sent=1">
       <Carry a={a} step="none" />
       <input type="hidden" name="token" value={randomToken(12)} />
-      <h1>{a.name}</h1>
+      <Title box={box}>{a.name}</Title>
       <div>{pill}</div>
       <dl class="facts stacked">{rows.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}</dl>
       {warning ? <p class="notice notice-warn">{warning}</p> : null}
@@ -366,14 +373,13 @@ addFlow.post('/', async (c) => {
   const f = await form(c);
   const a = clean((k) => f[k]);
   const s = c.get('settings');
-  const hours = hoursFor(c, a);
   // Saved only when every question has a good answer.
-  if (problem(a, today(s.gallery.timezone)) || nextStep(a, !!hours.outside) !== 'check') return c.redirect(url(a));
+  if (problem(a, today(s.gallery.timezone)) || nextStep(a) !== 'check') return c.redirect(url(a));
   const date = a.date!;
-  const done = (m: string) => c.redirect(withMsg(DONE, m));
+  const done = (m: string) => c.redirect(withMsg(calendar(a), m));
 
-  if (a.closed === 'yes') {
-    const x = { from: date, to: a.last!, reason: a.name!, banner: !!a.banner, notify: !!a.notify };
+  if (a.kind === 'closed') {
+    const x = { from: date, to: a.last!, reason: a.name!, banner: a.banner === 'yes', notify: a.notify === 'yes' };
     await createClosure(c, { ...x, record: x });
     return done('Closure added.');
   }
@@ -386,8 +392,8 @@ addFlow.post('/', async (c) => {
     const people = shift ? (await activeVolunteers(c.env.DB)).filter((v) => shift.who.includes(v.id)) : [];
     const made = await createEventEntry(c, f.token || randomToken(12), {
       title: a.name!, date, start: a.start!, end: a.end!, type: a.type!, about: a.about!, cents: priceCents(a.price)!, photoKey,
-      bookings: a.book === 'yes' ? { places: Number(a.places), children: !!a.kids } : null,
-      shift: shift && { start: shift.start, end: shift.end, volunteers: shift.volunteers, max: shift.max, note: a.note ?? '', notify: !!a.notify, lined: people },
+      bookings: a.book === 'yes' ? { places: Number(a.places), children: a.kids === 'yes' } : null,
+      shift: shift && { start: shift.start, end: shift.end, volunteers: shift.volunteers, max: shift.max, note: a.note ?? '', notify: a.notify === 'yes', lined: people },
     });
     if (!made) return done(`${a.name} is already added.`);
     return done(`${a.name} added for ${prettyDate(date, true)}.${made.error ? ` Not on the website yet. ${made.error}` : ''}${made.told ? ' Volunteers have been emailed.' : ''}`);
@@ -397,9 +403,9 @@ addFlow.post('/', async (c) => {
     const people = (await activeVolunteers(c.env.DB)).filter((v) => shift.who.includes(v.id));
     const { closed, sent, on } = await createOneOff(c, {
       label: a.name!, date, start: shift.start, end: shift.end, volunteers: shift.volunteers, max: shift.max,
-      note: a.note ?? '', public: a.public === 'yes', notify: !!a.notify, lined: people,
+      note: a.note ?? '', public: a.public === 'yes', notify: a.notify === 'yes', lined: people,
     });
-    const told = sent || (!!a.notify && !closed && on.some((p) => p.email));
+    const told = sent || (a.notify === 'yes' && !closed && on.some((p) => p.email));
     return done(`${a.name} added for ${prettyDate(date, true)}.${told ? ' Volunteers have been emailed.' : ''}${closed ? ` Note: the gallery is closed that day (${closed}), so the shift won't show until the closure is removed.` : ''}`);
   }
   const text = a.notime ? a.name! : `${a.name}, ${times(a.start!, a.end!)}`;

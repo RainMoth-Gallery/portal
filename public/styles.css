@@ -148,14 +148,6 @@ button, input, select, textarea { font: inherit; }
 .stat.red { background: var(--red); color: #fff; } .stat.mustard { background: var(--mustard); }
 .cols { display: flex; flex-wrap: wrap; gap: 24px; } .cols > * { flex: 1 1 420px; min-width: 0; }
 section.box { border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; }
-.roster-strip { overflow-x: auto; padding: 4px 0 12px;
- }
-.roster-strip .weeks { display: flex; gap: 16px; padding: 0 4px; width: max-content; }
-.roster-strip .week { width: 270px; display: flex; flex-direction: column; gap: 8px; }
-.roster-strip .day { min-height: 100px; border-radius: 10px; border: 1px solid var(--line-strong); padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
-.roster-strip .day.today { border: 2px solid var(--ink); } .roster-strip .day.closed { background: #f7f7f5; }
-.roster-strip .chip { display: flex; justify-content: space-between; gap: 6px; min-height: 44px; padding: 2px 8px; border-radius: 6px; font-size: 16px; align-items: center; background: var(--cream); }
-.roster-strip .chip.open { background: var(--red); color: #fff; } .roster-strip .chip.missed { background: var(--ink); color: #fff; }
 .settings-nav { display: flex; flex-direction: column; gap: 6px; flex: 1 1 240px; }
 .settings-nav a { display: flex; align-items: center; min-height: 48px; padding: 0 16px; border-radius: 10px; background: var(--cream); color: var(--ink); text-decoration: none; }
 .settings-nav a[aria-current=page] { background: var(--ink); color: #fff; font-weight: 600; }
@@ -256,7 +248,6 @@ summary.tap { display: flex; align-items: center; min-height: 56px; }
 .switch-row:last-child { border-bottom: 0; }
 .switch-row input[type="checkbox"] { width: 26px; height: 26px; flex: none; accent-color: var(--red); }
 .switch-row small { display: block; color: var(--muted); }
-.roster-strip a.chip { color: inherit; text-decoration: none; } .roster-strip a.chip.open { color: #fff; } .roster-strip a.chip:hover, .roster-strip a.chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .help-box details summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
 .help-box ol { padding-left: 1.3em; margin: 8px 0 12px; }
 .whats-on { display: block; background: var(--cream, #f6efe0); border-left: 3px solid var(--mustard, #c9a227); padding: 4px 8px; margin: 4px 0; font-size: 16px; border-radius: 4px; }
@@ -294,11 +285,67 @@ summary { cursor: pointer; }
 dialog.confirm { width: min(480px, calc(100vw - 32px)); border: 0; border-radius: 16px; padding: 28px; }
 dialog.confirm[open] { display: flex; flex-direction: column; gap: 18px; } dialog.confirm p { font-size: 18px; } dialog.confirm h2 { font-size: 24px; font-weight: 600; }
 dialog.confirm::backdrop { background: rgba(0,0,0,.5); }
-/* Committee menu on a phone: folded behind one button */
+/* Committee menu on a phone or an upright tablet: folded behind one button */
 .menu-button { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .site-header .inner { padding: 12px 16px; gap: 10px 16px; justify-content: space-between; } .menu-button { display: inline-flex; }
   .site-header > .inner > nav { display: none; } .site-header > .inner > nav.open { display: flex; flex-direction: column; flex: 1 0 100%; order: 5; }
   .site-header > .inner > nav.open a { font-size: 19px; border-bottom: 1px solid var(--line); }
   .subnav .inner { padding: 4px 16px; } .page { padding: 20px 16px; }
 }
+/* Roster: the committee's month calendar. Widths are in em so bigger text gets the simpler layout. */
+.page.wide { max-width: none; } body:has(.page.wide) .site-header .inner { max-width: none; }
+.roster-month { display: flex; flex-direction: column; gap: 16px; }
+.cal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.cal-jump { flex: 0 1 auto; margin-right: auto; } .cal-jump select { font-size: 1.4rem; font-weight: 600; min-height: 48px; }
+.cal-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.cal-panel { display: none; flex-direction: column; gap: 16px; } .cal-panel fieldset { border: 0; margin: 0; padding: 0; } .cal-panel legend { padding: 0; font-weight: 600; }
+.cal-panel .check.tap { min-height: 48px; } .cal-panel .check input { accent-color: var(--ink); }
+.panel-open .cal-panel { display: flex; } .panel-open .cal-bar-add { display: none; }
+.cal-grid { border: 1px solid var(--line-strong); border-radius: var(--radius); overflow: hidden; }
+.cal-names, .cal-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.cal-names span { padding: 6px 0; text-align: center; font-size: 1rem; font-weight: 600; color: var(--muted); }
+.cal-day { min-width: 0; min-height: 150px; padding: 0 5px 8px; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.cal-day:first-child { border-left: 0; } .cal-day.shut { background: #f7f7f5; }
+.cal-number { display: flex; align-items: center; justify-content: center; min-height: 48px; margin: 0 -5px -4px; font-size: 1rem; font-weight: 600; color: var(--ink); text-decoration: none; }
+.cal-number span { min-width: 2.2em; padding: .3em .4em; border-radius: 999px; text-align: center; } a.cal-number:hover span { background: var(--cream); }
+.cal-day.today .cal-number span { background: var(--ink); color: #fff; } .cal-day.other .cal-number { color: var(--muted); font-weight: 400; }
+.cal-closed { text-align: center; font-size: 1rem; color: var(--muted); }
+.cal-item { display: block; min-height: 50px; padding: 4px 8px; border: 1.5px solid transparent; border-radius: 8px; background: var(--cream); color: var(--ink); font-size: 1rem; line-height: 1.25; text-decoration: none; overflow-wrap: break-word; hyphens: auto; }
+.cal-item b { display: block; font-weight: 600; } a.cal-item:hover { text-decoration: underline; }
+.cal-item.open { background: var(--red); color: #fff; } .cal-item.later, .cal-item.note { background: #fff; border-color: var(--line-strong); }
+.cal-item.past { background: #fff; border-color: var(--line); color: var(--muted); } .cal-item.event { background: var(--mustard); }
+.cal-item.closed { background: #fff; border-color: var(--red); color: var(--red); } .cal-item.faded { opacity: .4; }
+.roster-month:has(#show-shift:not(:checked)) [data-kind=shift], .roster-month:has(#show-event:not(:checked)) [data-kind=event],
+.roster-month:has(#show-closed:not(:checked)) [data-kind=closed], .roster-month:has(#show-note:not(:checked)) [data-kind=note] { display: none; }
+.cal-phone { display: none; flex-direction: column; gap: 14px; } .cal-list { display: flex; flex-direction: column; gap: 8px; }
+.cal-phone .cal-closed { text-align: left; } .cal-phone .cal-item { padding: 8px 12px; }
+.cal-mini a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 1rem; line-height: 1.2; }
+.cal-mini a.other { color: var(--muted); } .cal-mini a.today span { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.cal-mini a b { min-width: 1.6em; border-radius: 999px; background: var(--red); color: #fff; text-align: center; } .cal-mini a[aria-current] { background: var(--ink); color: #fff; }
+@media (min-width: 75.01em) { .panel-open .cal-body { grid-template-columns: 16rem minmax(0, 1fr); } }
+@media (max-width: 62em) { .cal-day { padding-inline: 3px; } .cal-number { margin-inline: -3px; } .cal-item { padding-inline: 5px; } .cal-grid .until { display: none; } }
+@media (max-width: 45em) { .cal-grid, .roster-month .cal-panel, .cal-panel-button, .cal-wide, .cal-bar .cal-bar-add { display: none; } .cal-phone { display: flex; } .cal-jump { order: -1; flex: 1 0 100%; }
+  /* Seven columns have to fit, so very large text stops growing here. The chosen day below keeps its full size. */
+  .cal-jump select { font-size: min(1.4rem, 7vw); } .cal-mini .cal-names span { font-size: min(1rem, 4.6vw); } .cal-mini a { font-size: min(1rem, 5.6vw); } }
+/* One shift: a box beside its day on the calendar, or a page of its own on a phone */
+.page.wide > .notice-ok { position: sticky; top: 8px; z-index: 2; }
+.shift-page { width: 100%; max-width: 560px; }
+.shift-body { display: flex; flex-direction: column; gap: 14px; }
+.shift-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; } .shift-head h2 { font-size: 1.35rem; font-weight: 600; } .shift-head p { font-size: 1.1rem; }
+.shift-person { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border: 1.5px solid var(--line-strong); border-radius: var(--radius); }
+.shift-person > div { flex: 1 1 100%; display: flex; flex-direction: column; } .shift-person span { font-size: 1rem; }
+.shift-person summary, .shift-more summary { list-style: none; } .shift-person summary::-webkit-details-marker, .shift-more summary::-webkit-details-marker { display: none; }
+.shift-person details[open] { flex: 1 1 100%; } .shift-person details[open] summary { background: var(--ink); color: #fff; }
+.shift-person details form, .shift-more form { margin-top: 12px; }
+dialog.shift-box { position: fixed; margin: 0; width: min(28rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 20px; border: 1.5px solid var(--ink); border-radius: 16px; color: var(--ink); box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+dialog.shift-box::backdrop { background: rgba(0,0,0,.25); }
+.shift-body form h2 { font-size: 1.35rem; font-weight: 600; }
+.pick-list { display: flex; flex-direction: column; } .shift-box .pick-list { max-height: 19rem; overflow-y: auto; border: 1.5px solid var(--line-strong); border-radius: var(--radius); padding: 0 14px; }
+.shift-body h2:focus { outline: none; box-shadow: none; }
+.view-switch { display: flex; border: 1.5px solid var(--ink); border-radius: 999px; overflow: hidden; }
+.view-switch a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; color: var(--ink); font-size: 1rem; font-weight: 500; text-decoration: none; } .view-switch a[aria-current] { background: var(--ink); color: #fff; }
+.view-switch a:focus-visible { outline-offset: -5px; box-shadow: none; }
+.list-when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .list-title { font-size: 1.1rem; overflow-wrap: anywhere; } .list-waiting { color: var(--red); font-weight: 600; }
+/* The older shared parts have fixed sizes; on the roster they follow the reader's text size too. */
+.cal-bar .btn, .roster-month .todo .btn, .roster-month .pill, .roster-month .todo small, .list-when { font-size: 1rem; } .roster-month .todo-group h2 { font-size: 1.3rem; } .roster-month .notice { font-size: 1.05rem; }

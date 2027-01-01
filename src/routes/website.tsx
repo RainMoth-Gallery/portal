@@ -82,7 +82,7 @@ website.get('/', async (c) => {
         <a class="home-btn go" href="/website/add">Add an event</a>
         <a class="home-btn" href="/website/events">Change or remove an event</a>
       </> : null}
-      {can(c, 'committee.edit') && hoursOn ? <a class="home-btn" href="/committee/add?closed=yes">Close the gallery for a day</a> : null}
+      {can(c, 'committee.edit') && hoursOn ? <a class="home-btn" href="/committee/add?kind=closed">Close the gallery for a day</a> : null}
       {can(c, 'settings.edit') && hoursOn ? <a class="home-btn" href="/committee/settings/hours">Change opening hours</a> : null}
       <a class="home-btn quiet" href={`${c.get('settings').gallery.website}/whats-on/events/`} target="_blank" rel="noopener">See the website</a>
       {drafts.length ? <><h2>Not finished</h2>{drafts.map((w) => <Row w={w} text={`${VERB[w.action]} event, not sent yet`} cta="Carry on" />)}</> : null}

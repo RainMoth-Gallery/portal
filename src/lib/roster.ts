@@ -2,7 +2,8 @@ import { shiftMax, type ExtraShift, type Settings, type ShiftDef } from './defau
 import { addDays, daysBetween, prettyTime, today, weekday } from './time';
 import { volunteerBlocked } from './membership';
 
-export type SlotPerson = { id: number; name: string; signupId: number; source: string };
+/** regularId = expected from their regular shift, but not booked in yet (signupId is 0). */
+export type SlotPerson = { id: number; name: string; signupId: number; source: string; regularId?: number };
 export type Slot = {
   note?: string;
   oneOff?: boolean;
@@ -38,6 +39,57 @@ export async function closureFor(db: D1Database, date: string): Promise<string |
   return r?.reason ?? null;
 }
 
+/** The last day volunteers can put themselves down for. */
+export const lastSignupDay = (settings: Settings, now: string) => addDays(now, settings.roster.signup_weeks_ahead * 7);
+
+type Regular = { id: number; person_id: number; weekday: number; slot: string; every_weeks: number; anchor_date: string };
+
+/** Does a regular shift ("every 2nd Saturday") fall on this date? */
+function fallsOn(r: Regular, date: string): boolean {
+  if (weekday(date) !== r.weekday) return false;
+  const weeks = Math.floor(daysBetween(r.anchor_date, date) / 7);
+  return weeks >= 0 && weeks % Math.max(1, r.every_weeks) === 0;
+}
+
+/**
+ * Regular shifts are only booked in for the sign-up weeks. For later days, add who is expected
+ * to the roster without saving anything, leaving out the same people materialiseRegulars would.
+ */
+export async function expectRegulars(db: D1Database, settings: Settings, days: Day[]): Promise<void> {
+  const last = lastSignupDay(settings, today(settings.gallery.timezone));
+  const later = days.filter((d) => d.date > last && d.slots.length);
+  if (!later.length) return;
+  const from = later[0].date;
+  const to = later[later.length - 1].date;
+  const [regs, skips, away] = await Promise.all([
+    db.prepare('SELECT r.id, r.person_id, r.weekday, r.slot, r.every_weeks, r.anchor_date, p.name FROM regular_shifts r JOIN people p ON p.id = r.person_id WHERE r.active = 1 ORDER BY r.id').all<Regular & { name: string }>(),
+    db.prepare('SELECT regular_id, date FROM regular_skips WHERE date BETWEEN ? AND ?').bind(from, to).all<{ regular_id: number; date: string }>(),
+    db.prepare('SELECT person_id, date_from, date_to FROM time_away WHERE date_to >= ? AND date_from <= ?').bind(from, to).all<{ person_id: number; date_from: string; date_to: string }>(),
+  ]);
+  const skipped = new Set((skips.results ?? []).map((x) => `${x.regular_id} ${x.date}`));
+  const blocked = new Map<number, boolean>();
+  for (const r of regs.results ?? []) {
+    if (!blocked.has(r.person_id)) blocked.set(r.person_id, !!(await volunteerBlocked(db, settings, r.person_id)));
+    if (blocked.get(r.person_id)) continue;
+    for (const d of later) {
+      if (!fallsOn(r, d.date) || skipped.has(`${r.id} ${d.date}`)) continue;
+      if ((away.results ?? []).some((a) => a.person_id === r.person_id && d.date >= a.date_from && d.date <= a.date_to)) continue;
+      const x = d.slots.find((s) => s.slot === r.slot);
+      if (!x || !x.room || x.people.some((p) => p.id === r.person_id)) continue;
+      x.people.push({ id: r.person_id, name: r.name, signupId: 0, source: 'regular', regularId: r.id });
+      x.open = Math.max(0, x.open - 1);
+      x.room -= 1;
+    }
+  }
+}
+
+/** Who is expected on one later shift from their regular shifts. Empty once they are booked in. */
+export async function expectedOn(db: D1Database, settings: Settings, date: string, slot: string): Promise<SlotPerson[]> {
+  const days = await buildRoster(db, settings, date, date);
+  await expectRegulars(db, settings, days);
+  return days[0].slots.find((x) => x.slot === slot)?.people.filter((p) => p.regularId) ?? [];
+}
+
 /**
  * Turn regular shifts ("every 2nd Saturday") into real sign-ups for the coming weeks.
  * Safe to run any number of times. Skips closures, time away and dates the volunteer dropped.
@@ -45,18 +97,14 @@ export async function closureFor(db: D1Database, date: string): Promise<string |
 export async function materialiseRegulars(db: D1Database, settings: Settings) {
   const tz = settings.gallery.timezone;
   const from = today(tz);
-  const to = addDays(from, settings.roster.signup_weeks_ahead * 7);
-  const regs = await db.prepare('SELECT id, person_id, weekday, slot, every_weeks, anchor_date FROM regular_shifts WHERE active = 1').all<{
-    id: number; person_id: number; weekday: number; slot: string; every_weeks: number; anchor_date: string;
-  }>();
+  const to = lastSignupDay(settings, from);
+  const regs = await db.prepare('SELECT id, person_id, weekday, slot, every_weeks, anchor_date FROM regular_shifts WHERE active = 1').all<Regular>();
   const blockedCache = new Map<number, boolean>();
   for (const r of regs.results ?? []) {
     if (!blockedCache.has(r.person_id)) blockedCache.set(r.person_id, !!(await volunteerBlocked(db, settings, r.person_id)));
     if (blockedCache.get(r.person_id)) continue; // lapsed members' regular shifts pause until they renew
     for (let d = from; d <= to; d = addDays(d, 1)) {
-      if (weekday(d) !== r.weekday) continue;
-      const weeks = Math.floor(daysBetween(r.anchor_date, d) / 7);
-      if (weeks < 0 || weeks % Math.max(1, r.every_weeks) !== 0) continue;
+      if (!fallsOn(r, d)) continue;
       const def = shiftsForDate(settings, d).find((s) => s.id === r.slot);
       if (!def) continue;
       if (await closureFor(db, d)) continue;

@@ -5,29 +5,38 @@ import { toCents } from './money';
 import { EVENT_TYPES } from './website';
 import { dayName, prettyTime, toMinutes } from './time';
 
+/** What is being added. Everything after the first question follows from this. */
+export const KINDS = { event: 'Event', shift: 'Extra shift', closed: 'Gallery closed', note: 'Note' } as const;
+export type Kind = keyof typeof KINDS;
+
 export type Answers = Partial<Record<
-  'name' | 'date' | 'closed' | 'last' | 'banner' | 'notify' | 'start' | 'end' | 'notime' | 'public' | 'vol' | 'from' | 'to' | 'count' | 'max' | 'note' | 'who' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'places' | 'kids',
+  'kind' | 'name' | 'date' | 'last' | 'banner' | 'notify' | 'start' | 'end' | 'notime' | 'public' | 'vol' | 'from' | 'to' | 'count' | 'who' | 'note' | 'nonote' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'places' | 'kids',
   string
 >>;
-export type Step = 'what' | 'closed' | 'closure' | 'time' | 'until' | 'public' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'places' | 'ask' | 'volunteers' | 'check';
+export type Step = 'kind' | 'name' | 'date' | 'last' | 'banner' | 'time' | 'public' | 'type' | 'about' | 'photo' | 'price' | 'book' | 'places' | 'kids' | 'vol' | 'hours' | 'count' | 'who' | 'note' | 'email' | 'check';
 
-/** What each question sets. Changing a question drops these, and anything that was suggested from them. */
-const SHIFT: (keyof Answers)[] = ['vol', 'from', 'to', 'count', 'max', 'note', 'who', 'notify'];
+/** What each question sets. Answering it again drops these, and anything that was suggested from them. */
 export const ASKS: Record<Step, (keyof Answers)[]> = {
-  what: ['name', 'date'],
-  closed: ['closed'],
-  closure: ['last', 'banner', 'notify'],
-  time: ['start', 'end', 'notime', ...SHIFT],
-  until: ['last'],
-  public: ['public', ...SHIFT],
+  kind: ['kind', 'last', 'banner', 'notify', 'start', 'end', 'notime', 'public', 'vol', 'from', 'to', 'count', 'who', 'note', 'nonote', 'type', 'about', 'photo', 'price', 'book', 'places', 'kids'],
+  name: ['name'],
+  date: ['date'],
+  last: ['last'],
+  banner: ['banner'],
+  time: ['start', 'end', 'notime', 'from', 'to'],
+  public: ['public'],
   type: ['type'],
   about: ['about'],
   photo: ['photo'],
   price: ['price'],
   book: ['book'],
-  places: ['places', 'kids'],
-  ask: SHIFT,
-  volunteers: SHIFT,
+  places: ['places'],
+  kids: ['kids'],
+  vol: ['vol'],
+  hours: ['from', 'to'],
+  count: ['count'],
+  who: ['who'],
+  note: ['note', 'nonote'],
+  email: ['notify'],
   check: [],
 };
 
@@ -56,7 +65,7 @@ export function outsideHours(day: DayHours | undefined, date: string, start: str
 }
 
 /** A "full event": a page on the website, and perhaps bookings. */
-export const isEvent = (a: Answers) => a.closed === 'no' && !a.notime && a.public === 'event';
+export const isEvent = (a: Answers) => a.kind === 'event';
 
 /** A typed price in cents, or null if it isn't one. */
 export function priceCents(v: string | undefined): number | null {
@@ -70,48 +79,39 @@ export const priceText = (cents: number) => (cents === 0 ? 'Free' : `$${cents % 
 export const ADD_PHOTO = /^website\/add-[\w-]+\.jpg$/;
 
 /** The questions this set of answers goes through, in order, ending with the check. */
-export function steps(a: Answers, outside: boolean): Step[] {
-  const out: Step[] = ['what', 'closed'];
-  if (a.closed === 'yes') return [...out, 'closure', 'check'];
+export function steps(a: Answers): Step[] {
+  const out: Step[] = ['kind', 'name', 'date'];
+  if (a.kind === 'closed') return [...out, 'last', 'banner', 'email', 'check'];
   out.push('time');
-  if (a.notime) return [...out, 'until', 'check'];
-  out.push('public');
-  if (a.public === 'event') {
-    out.push('type', 'about', 'photo', 'price', 'book');
-    if (a.book === 'yes') out.push('places');
-  }
-  // An extra opening needs someone there, so there is no yes or no to ask.
-  if (a.public === 'yes') return [...out, 'volunteers', 'check'];
-  if (outside) return [...out, 'volunteers', 'check'];
-  out.push('ask');
-  if (a.vol === 'yes') out.push('volunteers');
+  if (a.kind === 'note') return [...out, ...(a.notime ? ['last' as const] : []), 'check'];
+  if (a.kind === 'shift') return [...out, 'public', 'count', 'who', 'note', 'email', 'check'];
+  out.push('type', 'about', 'photo', 'price', 'book');
+  if (a.book === 'yes') out.push('places', 'kids');
+  out.push('vol');
+  if (a.vol === 'yes') out.push('hours', 'count', 'who', 'note', 'email');
   return [...out, 'check'];
 }
 
+const yesNo = (v?: string) => v === 'yes' || v === 'no';
+
 function answered(step: Step, a: Answers): boolean {
   switch (step) {
-    case 'what': return !!a.name && !!a.date;
-    case 'closed': return a.closed === 'yes' || a.closed === 'no';
-    case 'closure': case 'until': return !!a.last;
-    case 'time': return !!a.notime || (!!a.start && !!a.end);
-    case 'public': return a.public === 'yes' || a.public === 'no' || a.public === 'event';
-    case 'type': return !!a.type;
-    case 'about': return !!a.about;
-    case 'photo': return !!a.photo;
-    case 'price': return !!a.price;
-    case 'book': return a.book === 'yes' || a.book === 'no';
-    case 'places': return !!a.places;
-    case 'ask': return a.vol === 'yes' || a.vol === 'no';
-    case 'volunteers': return (a.vol === 'no' && a.public !== 'yes') || !!a.count;
+    case 'kind': return !!a.kind && a.kind in KINDS;
+    case 'time': return (!!a.notime && a.kind === 'note') || (!!a.start && !!a.end);
+    case 'hours': return !!a.from && !!a.to;
+    case 'note': return !!a.note || !!a.nonote;
+    case 'email': return yesNo(a.notify);
+    case 'banner': case 'public': case 'book': case 'kids': case 'vol': return yesNo(a[step]);
     case 'check': return false;
+    default: return !!a[step];
   }
 }
 
-export function nextStep(a: Answers, outside: boolean): Step {
-  return steps(a, outside).find((s) => !answered(s, a)) ?? 'check';
+export function nextStep(a: Answers): Step {
+  return steps(a).find((s) => !answered(s, a)) ?? 'check';
 }
 
-export const needsVolunteers = (a: Answers) => a.closed === 'no' && !a.notime && (a.public === 'yes' || a.vol === 'yes');
+export const needsVolunteers = (a: Answers) => a.kind === 'shift' || (a.kind === 'event' && a.vol === 'yes');
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -119,22 +119,22 @@ const goodTimes = (a?: string, b?: string) => TIME.test(a ?? '') && TIME.test(b 
 
 /** The first answer that can't be saved, and the question to go back to. */
 export function problem(a: Answers, today: string): { step: Step; message: string } | null {
-  if (a.date && (!DATE.test(a.date) || a.date < today)) return { step: 'what', message: 'Please choose today or a later date.' };
-  if (a.last && (!DATE.test(a.last) || a.last < (a.date ?? ''))) return { step: a.closed === 'yes' ? 'closure' : 'until', message: 'The last day can’t be before the first.' };
+  if (a.date && (!DATE.test(a.date) || a.date < today)) return { step: 'date', message: 'Please choose today or a later date.' };
+  if (a.last && (!DATE.test(a.last) || a.last < (a.date ?? ''))) return { step: 'last', message: 'The last day can’t be before the first.' };
   // The same limit the What's on tab has.
-  if (a.notime && a.last && a.closed === 'no' && Date.parse(a.last) - Date.parse(a.date ?? a.last) > 92 * 86400000) return { step: 'until', message: 'Please keep a note to 3 months or less.' };
-  if (a.closed === 'no' && !a.notime && (a.start || a.end) && !goodTimes(a.start, a.end)) return { step: 'time', message: 'The finish must be after the start.' };
+  if (a.kind === 'note' && a.notime && a.last && Date.parse(a.last) - Date.parse(a.date ?? a.last) > 92 * 86400000) return { step: 'last', message: 'Please keep a note to 3 months or less.' };
+  if (a.kind !== 'closed' && !a.notime && (a.start || a.end) && !goodTimes(a.start, a.end)) return { step: 'time', message: 'The finish must be after the start.' };
   if (isEvent(a)) {
     if (a.type && !EVENT_TYPES.includes(a.type)) return { step: 'type', message: 'Please choose one.' };
     if (a.photo && a.photo !== 'none' && !ADD_PHOTO.test(a.photo)) return { step: 'photo', message: 'Please choose the photo again.' };
     if (a.price && priceCents(a.price) == null) return { step: 'price', message: 'Please type the price as a number.' };
     if (a.book === 'yes' && a.places && !(Number.isInteger(Number(a.places)) && Number(a.places) >= 1 && Number(a.places) <= 500)) return { step: 'places', message: 'Please type a number of places.' };
   }
-  // Volunteer shifts are shown in small spaces, so their names are shorter.
-  if (needsVolunteers(a) && (a.name?.length ?? 0) > 60) return { step: 'what', message: 'Please use a shorter name: 60 letters at most.' };
-  if (needsVolunteers(a) && a.count) {
-    if (a.public !== 'yes' && !goodTimes(a.from, a.to)) return { step: 'volunteers', message: 'The finish must be after the start.' };
-    if ((a.who ?? '').split(',').filter(Boolean).length > 6) return { step: 'volunteers', message: 'A shift can have 6 people at most.' };
+  if (needsVolunteers(a)) {
+    // Volunteer shifts are shown in small spaces, so their names are shorter.
+    if ((a.name?.length ?? 0) > 60) return { step: 'name', message: 'Please use a shorter name: 60 letters at most.' };
+    if (a.kind === 'event' && (a.from || a.to) && !goodTimes(a.from, a.to)) return { step: 'hours', message: 'The finish must be after the start.' };
+    if ((a.who ?? '').split(',').filter(Boolean).length > 6) return { step: 'who', message: 'A shift can have 6 people at most.' };
   }
   return null;
 }

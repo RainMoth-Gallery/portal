@@ -5,16 +5,16 @@ import { nextStep, priceCents, priceText, problem, steps, type Answers } from '.
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2027-01-05T00:00:00Z')); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-const event: Answers = { name: 'Clay day', date: '2027-02-06', closed: 'no', start: '10:00', end: '12:00', public: 'event', type: 'Workshop', about: 'Make a pot.', photo: 'none', price: '40', book: 'yes', places: '8', kids: '1', vol: 'yes', from: '09:30', to: '12:30', count: '2', max: '3', who: '2', notify: '1' };
+const event: Answers = { kind: 'event', name: 'Clay day', date: '2027-02-06', start: '10:00', end: '12:00', type: 'Workshop', about: 'Make a pot.', photo: 'none', price: '40', book: 'yes', places: '8', kids: 'yes', vol: 'yes', from: '09:30', to: '12:30', count: '2', who: '2', nonote: '1', notify: 'yes' };
 const add = (a: Record<string, string>, token = 'token-1') => ({ ...a, token });
 
 describe('full event questions', () => {
   it('asks type, description, photo, price and bookings, then about volunteers', () => {
-    const a: Answers = { name: 'Clay day', date: '2027-02-06', closed: 'no', start: '10:00', end: '12:00', public: 'event' };
-    expect(steps(a, false)).toEqual(['what', 'closed', 'time', 'public', 'type', 'about', 'photo', 'price', 'book', 'ask', 'check']);
-    expect(steps({ ...a, book: 'yes' }, false)).toContain('places');
-    expect(nextStep(a, false)).toBe('type');
-    expect(nextStep(event, false)).toBe('check');
+    const a: Answers = { kind: 'event', name: 'Clay day', date: '2027-02-06', start: '10:00', end: '12:00' };
+    expect(steps(a)).toEqual(['kind', 'name', 'date', 'time', 'type', 'about', 'photo', 'price', 'book', 'vol', 'check']);
+    expect(steps({ ...a, book: 'yes' })).toContain('places');
+    expect(nextStep(a)).toBe('type');
+    expect(nextStep(event)).toBe('check');
   });
   it('writes the price once, as the website shows it', () => {
     expect(priceText(priceCents('40')!)).toBe('$40');
@@ -43,8 +43,8 @@ describe('saving a full event', () => {
     expect(t.github.files[path]).toContain('price: "$40"');
     expect(t.emails.map((e) => e.to)).toContain('val@example.org');
 
-    const html = await (await t.committee.get('/committee/roster/coming-up')).text();
-    expect(html.match(/>Clay day<\/b>/g)).toHaveLength(1);
+    const html = await (await t.committee.get('/committee/roster?view=list')).text();
+    expect(html.match(/class="list-title">Clay day</g)).toHaveLength(1);
     expect(html).toContain('0 of 8 booked');
     expect(html).not.toContain('Not on the website yet');
   });
@@ -67,7 +67,7 @@ describe('saving a full event', () => {
     expect(r.msg).toContain('Not on the website yet');
     expect(t.rows('SELECT * FROM workshops')).toHaveLength(1);
     expect(t.rows('SELECT * FROM extra_shifts')).toHaveLength(1);
-    let html = await (await t.committee.get('/committee/roster/coming-up')).text();
+    let html = await (await t.committee.get('/committee/roster?view=list')).text();
     expect(html).toContain('Not on the website yet');
     expect(html).toContain('Put on website');
 
@@ -77,7 +77,7 @@ describe('saving a full event', () => {
     await t.committee.post(`/committee/entry/event/${entry.id}/publish`);
     expect(t.github.saves).toBe(1);
     expect(Object.keys(t.github.files)).toHaveLength(1);
-    html = await (await t.committee.get('/committee/roster/coming-up')).text();
+    html = await (await t.committee.get('/committee/roster?view=list')).text();
     expect(html).not.toContain('Put on website');
   });
 
