@@ -38,8 +38,8 @@ artist.get('/', async (c) => {
       </div>
       <Flash msg={msg(c)} />
       <div class="grid2">
-        <div class="stat"><small>Waiting to be paid</small><div class="big-number" style="font-size:28px">{money(Math.round(owed))}</div></div>
-        <div class="stat"><small>In the gallery</small><div class="big-number" style="font-size:28px">{items.filter((i: any) => i.status === 'in_gallery').length}</div></div>
+        <div class="stat"><small>Waiting to be paid</small><div class="big-number" style="font-size:1.75rem">{money(Math.round(owed))}</div></div>
+        <div class="stat"><small>In the gallery</small><div class="big-number" style="font-size:1.75rem">{items.filter((i: any) => i.status === 'in_gallery').length}</div></div>
       </div>
       {!bank ? <a class="notice notice-warn" href="/artist/payment">Add your bank details so we can pay you →</a> : null}
       <a class={`notice ${rate.member ? 'notice-ok' : 'notice-info'}`} href="/membership">{rate.member ? `You're a member, so gallery commission on new work is ${st.money.default_commission_pct}%.` : `Members pay ${st.money.default_commission_pct}% commission instead of ${st.money.non_member_commission_pct}%. Join or renew →`}</a>

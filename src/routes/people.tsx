@@ -428,7 +428,7 @@ people.get('/tablets', async (c) => {
           <div class="row card"><span class="grow"><b>{d.name}</b><br /><small>Registered {prettyStamp(d.registered_at, tz)} · last used {d.last_used_at ? prettyStamp(d.last_used_at, tz) : 'never'}{d.person ? ` · ${d.person} on shift` : ''}</small></span>
             {manage(c) ? <form method="post" action={`/committee/devices/${d.id}/revoke`}><button class="btn btn-sm btn-danger" data-confirm={`Stop ${d.name} working?`} data-confirm-text={'It will need a new setup code before it can be used at the desk again.'} data-confirm-yes="Yes, stop it">Revoke (lost or replaced)</button></form> : null}</div>
         ))}
-        {code ? <div class="notice notice-ok">Setup code: <b style="font-size:28px;letter-spacing:.2em">{code}</b><br /><small>On the tablet, open {c.env.BASE_URL}/desk/setup and enter this code. It works once, for 30 minutes.</small></div> : null}
+        {code ? <div class="notice notice-ok">Setup code: <b style="font-size:1.75rem;letter-spacing:.2em">{code}</b><br /><small>On the tablet, open {c.env.BASE_URL}/desk/setup and enter this code. It works once, for 30 minutes.</small></div> : null}
         {manage(c) ? <form method="post" action="/committee/devices/code"><button class="btn">Set up a new tablet</button></form> : null}
       </section>
     </CommitteeShell>

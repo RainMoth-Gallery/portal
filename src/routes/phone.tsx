@@ -59,12 +59,12 @@ phone.get('/', async (c) => {
       <div class="panel stack">
         {next && nextDef ? <>
           <span>Your next shift</span>
-          <div><b style="font-size:24px;line-height:1.3">{prettyDate(next.date, true)}</b><p style="font-size:18px">{prettyTime(nextDef.start)} to {prettyTime(nextDef.end)}</p></div>
+          <div><b style="font-size:1.5rem;line-height:1.3">{prettyDate(next.date, true)}</b><p style="font-size:1.125rem">{prettyTime(nextDef.start)} to {prettyTime(nextDef.end)}</p></div>
           {next.swap ? <><p>You have asked for cover. It is still yours until someone says yes.</p><a class="btn" href="/my-shifts">See my shifts</a></> : <>
             <a class="btn" href={`/my-shifts/${next.id}/cant-make-it`}>I can't make it</a>
             <a class="btn-link center" href="/my-shifts">See all my shifts</a>
           </>}
-        </> : <><p style="font-size:18px">You have no shifts booked.</p><a class="btn-link center" href="/my-shifts">My regular shift and time away</a></>}
+        </> : <><p style="font-size:1.125rem">You have no shifts booked.</p><a class="btn-link center" href="/my-shifts">My regular shift and time away</a></>}
       </div>
       {cover ? <a class="home-btn attention" href="/my-shifts#cover">Can you cover a shift? <span class="badge">{cover}</span></a> : null}
       <a class="home-btn go" href="/roster">Pick up a shift</a>
@@ -170,7 +170,7 @@ phone.get('/roster/take', async (c) => {
   return render(c, 'Confirm shift', (
     <PhoneShell label="Pick a shift" back="/roster">
       <h1>Is this right?</h1>
-      <div class="panel"><b style="font-size:22px">{prettyDate(date, true)}</b><p style="font-size:18px">{def.oneOff ? <><b>{def.label}</b><br /></> : null}{prettyTime(def.start)} – {prettyTime(def.end)}</p>{def.note ? <p>{def.note}</p> : null}<p class="muted">You'll be on with: {(others.results ?? []).map((o) => o.name).join(', ') || 'nobody yet'}</p></div>
+      <div class="panel"><b style="font-size:1.375rem">{prettyDate(date, true)}</b><p style="font-size:1.125rem">{def.oneOff ? <><b>{def.label}</b><br /></> : null}{prettyTime(def.start)} – {prettyTime(def.end)}</p>{def.note ? <p>{def.note}</p> : null}<p class="muted">You'll be on with: {(others.results ?? []).map((o) => o.name).join(', ') || 'nobody yet'}</p></div>
       <p class="muted">We'll email you a reminder the day before. If something comes up, tap “I can't make it” here.</p>
       <form method="post" action="/roster/take" class="stack" style="margin-top:auto">
         <input type="hidden" name="date" value={date} /><input type="hidden" name="slot" value={slot} />
@@ -286,7 +286,7 @@ async function ownSignup(c: any, id: number) {
 const Ask = ({ title, when, children, action, yes, no, noHref, danger }: { title: string; when?: any; children?: any; action: string; yes: string; no: string; noHref: string; danger?: boolean }) => (
   <PhoneShell label="My shifts" back="/my-shifts">
     <h1>{title}</h1>
-    {when ? <div class="panel" style="font-size:20px">{when}</div> : null}
+    {when ? <div class="panel" style="font-size:1.25rem">{when}</div> : null}
     {children}
     <form method="post" action={action} class="stack">
       <button class={`btn btn-big ${danger ? 'btn-danger-solid' : 'btn-primary'}`}>{yes}</button>
@@ -308,7 +308,7 @@ phone.get('/my-shifts/:id{[0-9]+}/cant-make-it', async (c) => {
   const phoneNo = s.gallery.coordinator_phone;
   return render(c, "I can't make it", (
     <Ask title="Ask someone to cover this shift?" when={shiftWhen(s, row.date, row.slot)} action={`/my-shifts/${row.id}/swap`} yes="Yes, ask for cover" no="No, keep my shift" noHref="/my-shifts">
-      <p style="font-size:18px">We will email the other volunteers. The shift stays yours until someone says yes.</p>
+      <p style="font-size:1.125rem">We will email the other volunteers. The shift stays yours until someone says yes.</p>
       {canDrop(s, row.date).ok
         ? <p><a href={`/my-shifts/${row.id}/drop`}>Or just take me off this shift</a></p>
         : <p>If nobody can cover it, call the roster coordinator{phoneNo ? <>: <a href={`tel:${phoneNo.replace(/[^+\d]/g, '')}`}>{phoneNo}</a></> : '.'}</p>}
@@ -325,7 +325,7 @@ phone.get('/my-shifts/:id{[0-9]+}/drop', async (c) => {
   if (!check.ok) return c.redirect(withMsg('/my-shifts', check.reason));
   return render(c, 'Take me off', (
     <Ask title="Take you off this shift?" when={shiftWhen(s, row.date, row.slot)} action={`/my-shifts/${row.id}/drop`} yes="Yes, take me off" no="No, keep my shift" noHref="/my-shifts" danger>
-      <p style="font-size:18px">The shift goes back on the list for someone else to pick up.</p>
+      <p style="font-size:1.125rem">The shift goes back on the list for someone else to pick up.</p>
     </Ask>
   ));
 });
@@ -336,7 +336,7 @@ phone.get('/my-shifts/regular/:id{[0-9]+}/stop', async (c) => {
   const day = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][r.weekday];
   return render(c, 'Stop regular shift', (
     <Ask title={`Stop your regular ${day} shift?`} action={`/my-shifts/regular/${r.id}/stop`} yes="Yes, stop it" no="No, keep it" noHref="/my-shifts" danger>
-      <p style="font-size:18px">You come off all your future {day} regular shifts. Any in the next few days stay booked.</p>
+      <p style="font-size:1.125rem">You come off all your future {day} regular shifts. Any in the next few days stay booked.</p>
     </Ask>
   ));
 });
@@ -475,13 +475,13 @@ phone.get('/membership', async (c) => {
       {m && status ? <>
         <div class="panel stack">
           <span class="eyebrow" style="color:var(--olive)">Member {m.member_no}</span>
-          <b style="font-size:22px">{status === 'lapsed' || status === 'overdue' ? 'Your membership needs renewing' : STATUS_LABEL[status]}</b>
+          <b style="font-size:1.375rem">{status === 'lapsed' || status === 'overdue' ? 'Your membership needs renewing' : STATUS_LABEL[status]}</b>
           {m.honorary ? <p>Thank you for your outstanding service to the arts.</p> : m.paid_until ? <p>Paid until {prettyDate(m.paid_until, true)}.{status === 'overdue' ? ` Membership ends on ${prettyDate(lapseDate(m.paid_until, s.membership.grace_months), true)} if it isn't renewed.` : ''}</p> : null}
         </div>
         {!m.honorary && q && !m.ended_at && !m.declined_at ? (
           <div class="card stack">
             <h2>{m.paid_until ? 'Renew' : 'Pay your subscription'}</h2>
-            <p><b style="font-size:22px">{money(q.amount)}</b> covers {prettyDate(q.from)} – {prettyDate(q.to, true)}{q.proRata ? ` (${q.months} months)` : ''}.</p>
+            <p><b style="font-size:1.375rem">{money(q.amount)}</b> covers {prettyDate(q.from)} – {prettyDate(q.to, true)}{q.proRata ? ` (${q.months} months)` : ''}.</p>
             <p style="white-space:pre-line">{howToPay(s, m.member_no)}</p>
             <p class="small muted">Use your member number {m.member_no} as the reference so the treasurer can match it.</p>
           </div>
@@ -577,7 +577,7 @@ phone.get('/guides/:id', async (c) => {
       <h1>{g.title}</h1>
       <p class="small muted">Version {g.version} · updated {prettyStamp(g.updated_at, c.get('settings').gallery.timezone)}</p>
       {g.state === 'updated' && g.changes_note ? <div class="panel" style="background:var(--mustard)"><b>What's changed</b><p>{g.changes_note}</p></div> : null}
-      <article class="guide" style="font-size:17px;line-height:1.7" dangerouslySetInnerHTML={{ __html: g.html }} />
+      <article class="guide" style="font-size:1.0625rem;line-height:1.7" dangerouslySetInnerHTML={{ __html: g.html }} />
       {g.must_read ? (
         g.state === 'read' ? <p class="center" style="color:var(--olive);font-weight:500">✓ You confirmed you read this version</p> : (
           <form method="post" action={`/guides/${g.id}/read`}><button class="btn btn-primary btn-big btn-block">I've read and understood this</button></form>

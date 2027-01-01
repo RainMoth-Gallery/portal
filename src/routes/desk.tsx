@@ -45,12 +45,12 @@ desk.get('/visitors', async (c) => {
           <h1>Who just came in?</h1>
           {last ? <div class="notice notice-ok saved-row" role="status"><span><b>Saved.</b> {last.people_count} {last.people_count === 1 ? 'person' : 'people'}, {last.origin}, {last.reason}</span><button class="btn btn-sm" formaction={`/desk/visitors/undo/${last.id}`} formnovalidate>Undo</button></div> : null}
           <section class="stack"><h2>1. How many people?</h2><Choices name="size" options={[...sizes, 'More']} cols={sizes.length + 1} required />
-            <label class="field show-if-more" style="max-width:280px">How many people?<input type="number" name="size_more" inputmode="numeric" min={more} max={500} placeholder={`${more} or more`} /></label></section>
+            <label class="field show-if-more" style="max-width:17.5rem">How many people?<input type="number" name="size_more" inputmode="numeric" min={more} max={500} placeholder={`${more} or more`} /></label></section>
           <section class="stack"><h2>2. Where are they from?</h2><Choices name="origin" options={s.visitors.origins} cols={Math.min(5, s.visitors.origins.length)} required /></section>
           <section class="stack"><h2>3. Why did they come in?</h2><Choices name="reason" options={s.visitors.reasons} cols={Math.min(4, s.visitors.reasons.length)} required /></section>
         </main>
         <aside class="tablet-aside">
-          <div><span class="muted">Visitors today</span><div style="font-size:72px;font-weight:600;line-height:1">{t?.n ?? 0}</div><span class="muted">in {t?.g ?? 0} groups</span></div>
+          <div><span class="muted">Visitors today</span><div style="font-size:4.5rem;font-weight:600;line-height:1">{t?.n ?? 0}</div><span class="muted">in {t?.g ?? 0} groups</span></div>
           <Flash msg={msg(c)} />
           <div class="grow" />
           <span class="muted center" id="visitor-hint">It saves by itself when you have tapped one in each row.</span>
@@ -177,7 +177,7 @@ desk.get('/report', (c) => render(c, 'Report a problem', (
     <form method="post" class="tablet-body">
       <main class="tablet-main">
         <h1>What kind of problem?</h1>
-        <div class="choices" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="choices" style="--cols:3">
           <label class="choice"><input type="radio" name="kind" value="repair" checked /><span>Something needs fixing</span></label>
           <label class="choice"><input type="radio" name="kind" value="hazard" /><span>Hazard (could hurt someone)</span></label>
           <label class="choice"><input type="radio" name="kind" value="incident" /><span>Incident or injury</span></label>
@@ -301,7 +301,7 @@ desk.get('/workshops', async (c) => {
           </>}
         </main>
         <aside class="tablet-aside">
-          {w ? <><div><span class="muted">Here</span><div style="font-size:52px;font-weight:600;line-height:1">{here} <span style="font-size:22px;font-weight:400">of {people.length}</span></div></div>
+          {w ? <><div><span class="muted">Here</span><div style="font-size:3.25rem;font-weight:600;line-height:1">{here} <span style="font-size:1.375rem;font-weight:400">of {people.length}</span></div></div>
             {w.places ? <p>Places left: <b>{Math.max(0, w.places - people.length)}</b></p> : null}
             <form method="post" action={`/desk/workshops/${w.id}/walkin`} class="stack"><label class="field">Walk-in name<input name="name" required /></label><button class="btn">Add a walk-in</button></form></> : null}
           <div class="grow" />
@@ -329,7 +329,7 @@ desk.get('/mailing-list', (c) => {
     <TabletShell title="Friends of the Rain Moth" right="Hand the tablet to the visitor" help={false}>
       <div class="tablet-center"><div>
         <img src="/logo.jpg" alt="Rain Moth Gallery" style="width:72px;height:72px;object-fit:contain;margin:0 auto" />
-        <h1 class="center" style="font-size:30px">Hear about new exhibitions</h1>
+        <h1 class="center" style="font-size:1.875rem">Hear about new exhibitions</h1>
         <p class="center muted">About one email a month. Unsubscribe any time.</p>
         <Flash msg={msg(c)} />
         <form method="post" class="stack">
@@ -457,7 +457,7 @@ desk.get('/dropoff', async (c) => {
           ))}</div> : null}
           <h2 style="font-weight:600">This drop-off</h2>
           {added.length === 0 ? <p class="muted">No pieces added yet.</p> : added.map((a: any) => <div class="cart-line" style="justify-content:space-between"><span><b>{a.code}</b><br /><small>{a.title}</small></span><span>{money(a.price_cents)}</span></div>)}
-          {last ? <div class="notice notice-ok"><small>Saved. Item number</small><div style="font-size:30px;font-weight:600">{last}</div><small>Write this on the back</small></div> : null}
+          {last ? <div class="notice notice-ok"><small>Saved. Item number</small><div style="font-size:1.875rem;font-weight:600">{last}</div><small>Write this on the back</small></div> : null}
           <div class="grow" />
           <button class="btn btn-primary btn-big">Save this piece</button>
           {dropId ? <a class="btn btn-big" href={`/desk/dropoff/${dropId}/finish`}>Finish drop-off</a> : null}
@@ -545,12 +545,12 @@ desk.get('/fix-sale', async (c) => {
       <form method="post" class="tablet-body">
         <main class="tablet-main">
           <h1>Which sale needs fixing?</h1>
-          <div class="row"><input form="datef" type="date" name="date" value={date} style="max-width:220px" aria-label="Day of the sale" /><button form="datef" class="btn btn-sm">Show</button></div>
+          <div class="row"><input form="datef" type="date" name="date" value={date} style="max-width:13.75rem" aria-label="Day of the sale" /><button form="datef" class="btn btn-sm">Show</button></div>
           <Flash msg={msg(c)} />
           {sales.length === 0 ? <p class="muted">No sales on this day.</p> : null}
           {sales.map((x: any) => (
             <label class="choice"><input type="radio" name="sale" value={x.id} checked={x.id === sel} disabled={x.status !== 'ok'} required data-say={`${money(x.total_cents)} sale: ${x.items || 'No items'}`} />
-              <span style="justify-content:space-between;gap:16px;text-align:left;padding:10px 16px"><small style="min-width:120px">{prettyStamp(x.at, s.gallery.timezone)}</small><span class="grow" style="display:block">{x.items || 'No items'}</span><small>{x.method}{x.status !== 'ok' ? ` · ${x.status}` : ''}</small><b>{money(x.total_cents)}</b></span>
+              <span style="justify-content:space-between;gap:16px;text-align:left;padding:10px 16px"><small style="min-width:7.5rem">{prettyStamp(x.at, s.gallery.timezone)}</small><span class="grow" style="display:block">{x.items || 'No items'}</span><small>{x.method}{x.status !== 'ok' ? ` · ${x.status}` : ''}</small><b>{money(x.total_cents)}</b></span>
             </label>
           ))}
         </main>

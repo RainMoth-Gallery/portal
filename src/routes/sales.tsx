@@ -132,7 +132,7 @@ sales.get('/', async (c) => {
           ))}
           </div>
           {d.voucher ? <div class="row" style="justify-content:space-between"><span>Voucher {d.voucher.code}</span><b>−{money(d.voucher.cents)}</b></div> : null}
-          <div class="row" style="justify-content:space-between;font-size:24px"><span>{d.voucher ? 'Still to pay' : 'Total'}</span><b>{money(due)}</b></div>
+          <div class="row" style="justify-content:space-between;font-size:1.5rem"><span>{d.voucher ? 'Still to pay' : 'Total'}</span><b>{money(due)}</b></div>
           {d.lines.length ? <>
             <a class="btn btn-primary btn-big" href="/desk/sales/pay">Pay {money(due)}</a>
             <form method="post" action="/desk/sales/clear" class="center"><button class="btn-link btn-danger" data-confirm="Clear all items?" data-confirm-text={`Everything comes off this sale (${money(total)}).`} data-confirm-yes="Yes, clear them">Clear all items</button></form>
@@ -266,7 +266,7 @@ sales.get('/leave', async (c) => {
     <TabletShell homeHref="/desk/sales" title="Sale in progress" right={right(c)}>
       <div class="tablet-center"><div class="stack" style="width:min(600px,100%)">
         <h1>{cancelOnly ? 'Cancel this sale?' : 'This sale isn’t finished'}</h1>
-        <p style="font-size:20px">{n} item{n === 1 ? '' : 's'}, {money(amountDue(d))}. Nothing has been paid yet.</p>
+        <p style="font-size:1.25rem">{n} item{n === 1 ? '' : 's'}, {money(amountDue(d))}. Nothing has been paid yet.</p>
         {!cancelOnly ? <a class="btn btn-olive btn-big" href="/desk">Keep it for later</a> : null}
         <form method="post" action="/desk/sales/cancel"><button class="btn btn-danger-solid btn-big" style="width:100%">Cancel the sale</button></form>
         <a class="btn btn-big" href="/desk/sales">Back to the sale</a>
@@ -303,7 +303,7 @@ sales.get('/donation', (c) => render(c, 'Donation', (
   <TabletShell homeHref="/desk/sales/leave" title="Donation" right={right(c)}>
     <div class="tablet-center"><form method="post" class="stack" style="width:min(600px,100%)">
       <h1>How much are they donating?</h1>
-      <div class="choices" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+      <div class="choices" style="--cols:5">
         {[500, 1000, 2000, 5000].map((v) => <label class="choice"><input type="radio" name="preset" value={String(v / 100)} required /><span>{money(v)}</span></label>)}
         <label class="choice"><input type="radio" name="preset" value="other" required /><span>Other</span></label>
       </div>
@@ -357,8 +357,8 @@ sales.get('/workshop', async (c) => {
       <div class="tablet-center"><form method="post" action={`/desk/sales/workshop?w=${w.id}`} class="stack" style="width:min(640px,100%)">
         <div><span class="eyebrow" style="color:var(--olive)">{when(w)}</span><h1>{w.title}</h1>{left != null ? <p class={left <= 0 ? 'notice notice-warn' : 'muted'}>{left <= 0 ? 'This workshop is full. You can still take payment for someone already booked.' : `${left} place${left === 1 ? '' : 's'} left`}</p> : null}</div>
         <Flash msg={msg(c)} kind="warn" />
-        <fieldset class="stack" style="border:0;padding:0;margin:0"><legend style="font-size:20px;font-weight:500;margin-bottom:8px">Who is it for?</legend>
-          <div class="choices" style={`grid-template-columns:repeat(${unpaid.length ? 3 : 2},minmax(0,1fr))`}>
+        <fieldset class="stack" style="border:0;padding:0;margin:0"><legend style="font-size:1.25rem;font-weight:500;margin-bottom:8px">Who is it for?</legend>
+          <div class="choices" style={`--cols:${unpaid.length ? 3 : 2}`}>
             {unpaid.length ? <label class="choice"><input type="radio" name="who" value="booked" required /><span>Already booked</span></label> : null}
             <label class="choice"><input type="radio" name="who" value="member" required /><span>A member</span></label>
             <label class="choice"><input type="radio" name="who" value="public" required /><span>Not a member</span></label>
@@ -418,7 +418,7 @@ sales.get('/voucher-sell', (c) => render(c, 'Sell a gift voucher', (
   <TabletShell homeHref="/desk/sales/leave" title="Sell a gift voucher" right={right(c)}>
     <div class="tablet-center"><form method="post" class="stack" style="width:min(560px,100%)">
       <h1>Voucher value</h1>
-      <div class="choices" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <div class="choices" style="--cols:4">
         {[2500, 5000, 10000].map((v) => <label class="choice"><input type="radio" name="preset" value={String(v / 100)} required /><span>{money(v)}</span></label>)}
         <label class="choice"><input type="radio" name="preset" value="other" id="preset-other" required /><span>Other</span></label>
       </div>
@@ -577,11 +577,11 @@ sales.get('/cash', async (c) => {
         <div class="tablet-center"><form method="post" action="/desk/sales/complete" class="stack" style="width:min(560px,100%)">
           <input type="hidden" name="method" value="cash" /><input type="hidden" name="given" value={(given / 100).toFixed(2)} />
           {given === due ? <>
-            <div class="panel center"><span>Exact amount</span><div style="font-size:64px;font-weight:600;line-height:1.1">No change</div><span class="muted">They gave {money(given)}</span></div>
+            <div class="panel center"><span>Exact amount</span><div style="font-size:min(4rem,11vw);font-weight:600;line-height:1.1">No change</div><span class="muted">They gave {money(given)}</span></div>
             <p class="center">Put {money(given)} in the tin.</p>
             <button class="btn btn-primary btn-big">Done, money in the tin</button>
           </> : <>
-            <div class="panel center"><span>Give change</span><div style="font-size:72px;font-weight:600;line-height:1.1">{money(given - due)}</div><span class="muted">They gave {money(given)} for {money(due)}</span></div>
+            <div class="panel center"><span>Give change</span><div style="font-size:min(4.5rem,11vw);font-weight:600;line-height:1.1">{money(given - due)}</div><span class="muted">They gave {money(given)} for {money(due)}</span></div>
             <p class="center">Put the {money(given)} in the tin and take out {money(given - due)} change.</p>
             <button class="btn btn-primary btn-big">Done, change given</button>
           </>}
@@ -593,7 +593,7 @@ sales.get('/cash', async (c) => {
   return render(c, 'Cash', (
     <TabletShell homeHref="/desk/sales/leave" title="Cash" right={right(c)}>
       <div class="tablet-center"><div class="stack" style="width:min(640px,100%)">
-        <div class="panel center"><span>To pay</span><div style="font-size:64px;font-weight:600;line-height:1.1">{money(due)}</div></div>
+        <div class="panel center"><span>To pay</span><div style="font-size:min(4rem,11vw);font-weight:600;line-height:1.1">{money(due)}</div></div>
         <h2>How much did they give you?</h2>
         {given != null ? <div class="notice notice-warn">That's less than {money(due)}.</div> : null}
         <div class="tender-row">
@@ -618,7 +618,7 @@ sales.get('/eftpos', async (c) => {
         <span class="eyebrow">Step {step} of 2</span>
         {step === '1' ? <>
           <h1>Type this amount into the card machine</h1>
-          <div class="panel center"><div style="font-size:72px;font-weight:600;line-height:1.1">{money(due)}</div></div>
+          <div class="panel center"><div style="font-size:min(4.5rem,11vw);font-weight:600;line-height:1.1">{money(due)}</div></div>
           <p>Hand the machine to the customer to tap their card.</p>
           <a class="btn btn-primary btn-big" href="/desk/sales/eftpos?step=2">Next</a>
           <a class="btn-link center" href="/desk/sales">Back to the sale</a>
@@ -731,12 +731,12 @@ sales.get('/receipt/:id', async (c) => {
       <div class="tablet-center"><form method="post" class="stack" style="width:min(640px,100%)">
         <h1 class="sr-only">Sale saved</h1>
         {redDots ? <div class="notice notice-info">Put a red dot sticker on the label{redDots > 1 ? 's' : ''}. The artwork stays on the wall until the buyer collects it. It's listed under Collections.</div> : null}
-        {vouchers.length ? <div class="notice notice-ok">Write this number on the voucher card: <b style="font-size:24px">{vouchers.map((v) => v.code).join(', ')}</b></div> : null}
+        {vouchers.length ? <div class="notice notice-ok">Write this number on the voucher card: <b style="font-size:1.5rem">{vouchers.map((v) => v.code).join(', ')}</b></div> : null}
         <Flash msg={msg(c)} kind="warn" />
         <fieldset class="stack" style="border:0;padding:0;margin:0">
-          <legend style="font-size:24px;font-weight:600;margin-bottom:6px">Would they like a receipt?</legend>
+          <legend style="font-size:1.5rem;font-weight:600;margin-bottom:6px">Would they like a receipt?</legend>
           {must ? <p style="margin-bottom:8px">Sales of {money(r.must_give_from_cents)} or more must be offered one.</p> : null}
-          <div class="choices" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <div class="choices" style="--cols:2">
             <label class="choice"><input type="radio" name="how" value="email" /><span>Yes, by email</span></label>
             <label class="choice"><input type="radio" name="how" value="paper" /><span>Yes, on paper</span></label>
           </div>

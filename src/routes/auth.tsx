@@ -88,7 +88,7 @@ function codePage(c: Context<AppEnv>, email: string, next: string, error?: strin
           <input type="hidden" name="email" value={email} />
           <input type="hidden" name="next" value={next} />
           <label class="field">6-number code
-            <input name="code" id="code" inputmode="numeric" pattern="[0-9 ]*" maxlength={7} autocomplete="one-time-code" required autofocus style="font-size:28px;letter-spacing:6px;text-align:center" />
+            <input name="code" id="code" inputmode="numeric" pattern="[0-9 ]*" maxlength={7} autocomplete="one-time-code" required autofocus style="font-size:1.75rem;letter-spacing:6px;text-align:center" />
           </label>
           <button class="btn btn-primary btn-big">Sign in</button>
         </form>
