@@ -9,6 +9,8 @@ import { buildRoster, expectRegulars, lastSignupDay, materialiseRegulars, type D
 import { activeVolunteers, canEditCalendar } from '../lib/calendar';
 import { entryUrl, loadComingUp, type ComingUp } from '../lib/comingup';
 import { addMonths, monthChoices, monthWeeks } from '../lib/month';
+import { shiftUrl } from './roster_shift';
+import { msg } from '../lib/page';
 import { monthName, prettyDate, prettyTime, today } from '../lib/time';
 
 type C = Context<AppEnv>;
@@ -55,7 +57,7 @@ export async function RosterMonth({ c }: { c: C }) {
     const text = x.open ? (names ? `${names} + ${x.open} ${x.past ? 'short' : 'needed'}` : x.past ? 'Nobody' : 'Nobody yet') : names;
     const body = <><Times a={x.start} b={x.end} />{x.oneOff ? <b>{x.label}</b> : null}<b>{text}</b></>;
     const common = { class: `cal-item ${state}`, 'data-kind': 'shift', 'data-people': ` ${x.people.map((p) => p.id).join(' ')} ` };
-    return edit ? <a {...common} href={`${BASE}/shift?date=${x.date}&slot=${encodeURIComponent(x.slot)}`}>{body}</a> : <span {...common}>{body}</span>;
+    return edit ? <a {...common} href={shiftUrl(x.date, x.slot)} data-shift>{body}</a> : <span {...common}>{body}</span>;
   };
   const itemChip = (x: ComingUp) => {
     const kind = x.kind === 'closure' ? 'closed' : x.kind === 'note' ? 'note' : 'event';
@@ -80,11 +82,13 @@ export async function RosterMonth({ c }: { c: C }) {
   const shut = (date: string) => !days.get(date)!.slots.length;
   const go = (m: string) => `${BASE}?month=${m}`;
   const names = <div class="cal-names" aria-hidden="true">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n) => <span>{n}</span>)}</div>;
+  // A change in the box that didn't work opens it again, saying what to fix.
+  const again = edit && c.req.query('shift') ? shiftUrl(day, c.req.query('shift')!, msg(c) ?? undefined) : undefined;
   const prev = addMonths(month, -1);
   const next = addMonths(month, 1);
 
   return (
-    <div class="roster-month" id="roster-month">
+    <div class="roster-month" id="roster-month" data-month={month} data-day={day} data-again={again}>
       <div class="cal-bar">
         <button type="button" class="btn btn-sm cal-panel-button" id="panel-button" aria-controls="cal-panel" hidden>Show panel</button>
         <a class="btn btn-sm" href={BASE}>Today</a>
@@ -113,7 +117,7 @@ export async function RosterMonth({ c }: { c: C }) {
               {w.map((d) => {
                 const number = <span>{dayNumber(d)}{d.startsWith(month) ? '' : ` ${monthName(d).slice(0, 3)}`}</span>;
                 return (
-                  <section class={`cal-day ${d === now ? 'today' : ''} ${d.startsWith(month) ? '' : 'other'} ${shut(d) ? 'shut' : ''}`} aria-label={prettyDate(d, true)}>
+                  <section class={`cal-day ${d === now ? 'today' : ''} ${d.startsWith(month) ? '' : 'other'} ${shut(d) ? 'shut' : ''}`} aria-label={prettyDate(d, true)} data-date={d}>
                     {edit && d >= now ? <a class="cal-number" href={`/committee/add?date=${d}`} aria-label={`Add to ${prettyDate(d, true)}`}>{number}</a> : <div class="cal-number">{number}</div>}
                     {dayItems(d)}
                   </section>
@@ -141,6 +145,7 @@ export async function RosterMonth({ c }: { c: C }) {
           {edit ? <a class="btn btn-block btn-danger" href="/committee/entry/close-today">Close today</a> : null}
         </div>
       </div>
+      <dialog class="shift-box" id="shift-box" aria-labelledby="shift-title" />
       {raw(`<script>${SCRIPT}</script>`)}
     </div>
   );
@@ -148,7 +153,7 @@ export async function RosterMonth({ c }: { c: C }) {
 
 // Ticks, the chosen volunteer and the panel stay as they were while moving between months.
 const SCRIPT = `(function(){
-var root=document.getElementById('roster-month'),whose=document.getElementById('whose'),btn=document.getElementById('panel-button'),boxes=root.querySelectorAll('[id^=show-]'),wide=matchMedia('(min-width:62.01em)'),s={};
+var root=document.getElementById('roster-month'),whose=document.getElementById('whose'),btn=document.getElementById('panel-button'),boxes=root.querySelectorAll('[id^=show-]'),wide=matchMedia('(min-width:75.01em)'),s={};
 try{s=JSON.parse(sessionStorage.getItem('roster-month'))||{}}catch(e){}
 function save(){try{sessionStorage.setItem('roster-month',JSON.stringify(s))}catch(e){}}
 function panel(){var open=s.panel==null?wide.matches:s.panel;root.classList.toggle('panel-open',open);root.classList.toggle('panel-shut',!open);btn.textContent=open?'Hide panel':'Show panel';btn.setAttribute('aria-expanded',open)}
@@ -158,4 +163,14 @@ whose.value=s.whose||'';if(whose.selectedIndex<0)whose.value='';
 whose.onchange=function(){s.whose=whose.value;save();fade()};
 btn.onclick=function(){s.panel=!root.classList.contains('panel-open');save();panel()};
 btn.hidden=false;wide.addEventListener('change',panel);panel();fade();
+var box=document.getElementById('shift-box'),phone=matchMedia('(max-width:45em)'),busy=false;
+function place(near){var r=near.getBoundingClientRect(),w=box.offsetWidth,h=box.offsetHeight,x=r.right+8;if(x+w>innerWidth-12)x=r.left-w-8;if(x<12)x=Math.max(12,innerWidth-w-12);box.style.left=x+'px';box.style.top=Math.max(12,Math.min(r.top,innerHeight-h-12))+'px'}
+function open(href,near){if(busy)return;busy=true;fetch(href+'&box='+root.dataset.month).then(function(r){return r.ok?r.text():''}).then(function(t){busy=false;if(t.indexOf('class="shift-body"')<0||t.indexOf('<html')>=0){location.href=href;return}box.innerHTML=t;box.showModal();place(near)}).catch(function(){location.href=href})}
+root.addEventListener('click',function(e){var a=e.target.closest('a[data-shift]');if(!a||phone.matches||!window.HTMLDialogElement||e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();open(a.href,a.closest('.cal-day')||a)});
+box.addEventListener('toggle',function(){if(!box.open)return;var r=box.getBoundingClientRect();box.style.top=Math.max(12,Math.min(r.top,innerHeight-r.height-12))+'px'},true);
+box.addEventListener('click',function(e){if(e.target===box||e.target.closest('[data-close]'))box.close()});
+// Come back to the same place on the calendar after saving.
+addEventListener('submit',function(e){if(!e.defaultPrevented&&box.contains(e.target)){s.top=scrollY;save()}});
+if(s.top!=null){scrollTo(0,s.top);delete s.top;save()}
+if(root.dataset.again){if(phone.matches)location.replace(root.dataset.again);else open(root.dataset.again,root.querySelector('.cal-day[data-date="'+root.dataset.day+'"]')||root)}
 })();`;

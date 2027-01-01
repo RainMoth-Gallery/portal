@@ -323,8 +323,20 @@ dialog.confirm::backdrop { background: rgba(0,0,0,.5); }
 .cal-mini a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 1rem; line-height: 1.2; }
 .cal-mini a.other { color: var(--muted); } .cal-mini a.today span { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .cal-mini a b { min-width: 1.6em; border-radius: 999px; background: var(--red); color: #fff; text-align: center; } .cal-mini a[aria-current] { background: var(--ink); color: #fff; }
-@media (min-width: 62.01em) { .panel-open .cal-body { grid-template-columns: 16rem minmax(0, 1fr); } }
+@media (min-width: 75.01em) { .panel-open .cal-body { grid-template-columns: 16rem minmax(0, 1fr); } }
 @media (max-width: 62em) { .cal-day { padding-inline: 3px; } .cal-number { margin-inline: -3px; } .cal-item { padding-inline: 5px; } .cal-grid .until { display: none; } }
 @media (max-width: 45em) { .cal-grid, .roster-month .cal-panel, .cal-panel-button, .cal-wide, .cal-bar .cal-bar-add { display: none; } .cal-phone { display: flex; } .cal-jump { order: -1; flex: 1 0 100%; }
   /* Seven columns have to fit, so very large text stops growing here. The chosen day below keeps its full size. */
   .cal-jump select { font-size: min(1.4rem, 7vw); } .cal-mini .cal-names span { font-size: min(1rem, 4.6vw); } .cal-mini a { font-size: min(1rem, 5.6vw); } }
+/* One shift: a box beside its day on the calendar, or a page of its own on a phone */
+.page.wide > .notice-ok { position: sticky; top: 8px; z-index: 2; }
+.shift-page { width: 100%; max-width: 560px; }
+.shift-body { display: flex; flex-direction: column; gap: 14px; }
+.shift-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; } .shift-head h2 { font-size: 1.35rem; font-weight: 600; } .shift-head p { font-size: 1.1rem; }
+.shift-person { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; border: 1.5px solid var(--line-strong); border-radius: var(--radius); }
+.shift-person > div { flex: 1 1 100%; display: flex; flex-direction: column; } .shift-person span { font-size: 1rem; }
+.shift-person summary, .shift-more summary { list-style: none; } .shift-person summary::-webkit-details-marker, .shift-more summary::-webkit-details-marker { display: none; }
+.shift-person details[open] { flex: 1 1 100%; } .shift-person details[open] summary { background: var(--ink); color: #fff; }
+.shift-person details form, .shift-more form { margin-top: 12px; }
+dialog.shift-box { position: fixed; margin: 0; width: min(28rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 20px; border: 1.5px solid var(--ink); border-radius: 16px; color: var(--ink); box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+dialog.shift-box::backdrop { background: rgba(0,0,0,.25); }
