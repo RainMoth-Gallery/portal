@@ -9,7 +9,7 @@ import { buildRoster, expectRegulars, lastSignupDay, materialiseRegulars, type D
 import { activeVolunteers, canEditCalendar } from '../lib/calendar';
 import { entryUrl, loadComingUp, type ComingUp } from '../lib/comingup';
 import { addMonths, monthChoices, monthWeeks } from '../lib/month';
-import { shiftUrl } from './roster_shift';
+import { LIST, shiftUrl } from './roster_shift';
 import { msg } from '../lib/page';
 import { monthName, prettyDate, prettyTime, today } from '../lib/time';
 
@@ -21,6 +21,23 @@ const dayNumber = (d: string) => Number(d.slice(8));
 const monthYear = (m: string) => `${monthName(`${m}-01`)} ${m.slice(0, 4)}`;
 /** "10am", then "to 1pm" where there is room for it. */
 const Times = ({ a, b }: { a: string; b?: string | null }) => <span class="when">{prettyTime(a)}{b ? <span class="until"> to {prettyTime(b)}</span> : null}</span>;
+
+/** The two ways to look at the roster. */
+export const ViewSwitch = ({ view }: { view: 'month' | 'list' }) => (
+  <nav class="view-switch" aria-label="View">
+    <a href={BASE} aria-current={view === 'month' ? 'page' : undefined}>Month</a>
+    <a href={LIST} aria-current={view === 'list' ? 'page' : undefined}>List</a>
+  </nav>
+);
+
+/** How many shifts volunteers could still sign up for. Opens the list of them. */
+export async function NeedButton({ c, block }: { c: C; block?: boolean }) {
+  const s = c.get('settings');
+  const now = today(s.gallery.timezone);
+  await materialiseRegulars(c.env.DB, s);
+  const needed = (await buildRoster(c.env.DB, s, now, lastSignupDay(s, now))).flatMap((d) => d.slots).filter((x) => x.open > 0).length;
+  return <a class={`btn ${block ? 'btn-block' : 'btn-sm'} ${needed ? 'btn-danger' : ''}`} href={`${BASE}/open?weeks=all`}>{needed ? `${needed} ${needed === 1 ? 'shift needs' : 'shifts need'} someone` : 'Every shift is covered'}</a>;
+}
 
 /** The calendar page for the month in the address (and, on a phone, the day). */
 export async function RosterMonth({ c }: { c: C }) {
@@ -38,16 +55,14 @@ export async function RosterMonth({ c }: { c: C }) {
   const last = lastSignupDay(s, now);
 
   await materialiseRegulars(db, s);
-  const [roster, soon, coming, people] = await Promise.all([
+  const [roster, need, coming, people] = await Promise.all([
     buildRoster(db, s, from, to),
-    buildRoster(db, s, now, last),
+    NeedButton({ c, block: true }),
     loadComingUp(c.env, s, from, 2500),
     activeVolunteers(db),
   ]);
   await expectRegulars(db, s, roster);
   const days = new Map(roster.map((d) => [d.date, d]));
-  const needed = soon.flatMap((d) => d.slots).filter((x) => x.open > 0).length;
-  const needText = needed ? `${needed} ${needed === 1 ? 'shift needs' : 'shifts need'} someone` : 'Every shift is covered';
   // One-off shifts are already on the day with the other shifts.
   const on = (date: string) => coming.items.filter((x) => x.kind !== 'shift' && x.from <= date && x.to >= date);
 
@@ -98,6 +113,7 @@ export async function RosterMonth({ c }: { c: C }) {
           <select name="month" aria-label="Month" onchange="this.form.submit()">{choices.map((m) => <option value={m} selected={m === month}>{monthYear(m)}</option>)}</select>
           <noscript><button class="btn btn-sm">Show</button></noscript>
         </form>
+        <ViewSwitch view="month" />
         <a class="btn btn-sm cal-wide" href="/committee/settings/hours">Opening hours</a>
         {edit ? <a class="btn btn-sm btn-primary cal-bar-add" href="/committee/add" data-box>Add to calendar</a> : null}
       </div>
@@ -105,7 +121,7 @@ export async function RosterMonth({ c }: { c: C }) {
       <div class="cal-body">
         <aside class="cal-panel" id="cal-panel" aria-label="Calendar panel">
           {edit ? <a class="btn btn-primary btn-block" href="/committee/add" data-box>Add to calendar</a> : null}
-          <a class={`btn btn-block ${needed ? 'btn-danger' : ''}`} href={`${BASE}/open?weeks=all`}>{needText}</a>
+          {need}
           <fieldset><legend>Show</legend>{SHOW.map(([k, label]) => <label class="check tap"><input type="checkbox" id={`show-${k}`} checked />{label}</label>)}</fieldset>
           <label class="field">Whose shifts<select id="whose" autocomplete="off"><option value="">Everyone</option>{people.map((p) => <option value={String(p.id)}>{p.name}</option>)}</select></label>
           {edit ? <a class="btn btn-block btn-danger" href="/committee/entry/close-today">Close today</a> : null}
@@ -127,7 +143,7 @@ export async function RosterMonth({ c }: { c: C }) {
           ))}
         </div>
         <div class="cal-phone">
-          <a class={`btn btn-block ${needed ? 'btn-danger' : ''}`} href={`${BASE}/open?weeks=all`}>{needText}</a>
+          {need}
           <nav class="cal-mini" aria-label="Choose a day">
             {names}
             {weeks.map((w) => (
@@ -146,23 +162,29 @@ export async function RosterMonth({ c }: { c: C }) {
         </div>
       </div>
       <dialog class="shift-box" id="cal-box" aria-labelledby="shift-title" />
-      {raw(`<script>${SCRIPT}</script>`)}
+      {raw(`<script>${SCRIPT}${BOX_SCRIPT}</script>`)}
     </div>
   );
 }
 
 // Ticks, the chosen volunteer and the panel stay as they were while moving between months.
-const SCRIPT = `(function(){
-var root=document.getElementById('roster-month'),whose=document.getElementById('whose'),btn=document.getElementById('panel-button'),boxes=root.querySelectorAll('[id^=show-]'),wide=matchMedia('(min-width:75.01em)'),s={};
-try{s=JSON.parse(sessionStorage.getItem('roster-month'))||{}}catch(e){}
+const STORE = `var root=document.getElementById('roster-month'),s={};
+function read(){try{s=JSON.parse(sessionStorage.getItem('roster-month'))||{}}catch(e){}}
 function save(){try{sessionStorage.setItem('roster-month',JSON.stringify(s))}catch(e){}}
+read();`;
+const SCRIPT = `(function(){${STORE}
+var whose=document.getElementById('whose'),btn=document.getElementById('panel-button'),boxes=root.querySelectorAll('[id^=show-]'),wide=matchMedia('(min-width:75.01em)');
 function panel(){var open=s.panel==null?wide.matches:s.panel;root.classList.toggle('panel-open',open);root.classList.toggle('panel-shut',!open);btn.textContent=open?'Hide panel':'Show panel';btn.setAttribute('aria-expanded',open)}
 function fade(){root.querySelectorAll('[data-people]').forEach(function(x){x.classList.toggle('faded',!!whose.value&&x.dataset.people.indexOf(' '+whose.value+' ')<0)})}
-boxes.forEach(function(b){b.checked=(s.hide||[]).indexOf(b.id)<0;b.onchange=function(){s.hide=[].filter.call(boxes,function(x){return !x.checked}).map(function(x){return x.id});save()}});
+boxes.forEach(function(b){b.checked=(s.hide||[]).indexOf(b.id)<0;b.onchange=function(){read();s.hide=[].filter.call(boxes,function(x){return !x.checked}).map(function(x){return x.id});save()}});
 whose.value=s.whose||'';if(whose.selectedIndex<0)whose.value='';
-whose.onchange=function(){s.whose=whose.value;save();fade()};
-btn.onclick=function(){s.panel=!root.classList.contains('panel-open');save();panel()};
+whose.onchange=function(){read();s.whose=whose.value;save();fade()};
+btn.onclick=function(){read();s.panel=!root.classList.contains('panel-open');save();panel()};
 btn.hidden=false;wide.addEventListener('change',panel);panel();fade();
+})();`;
+
+// The box for adding to the calendar and changing a shift, on both views.
+export const BOX_SCRIPT = `(function(){${STORE}
 var box=document.getElementById('cal-box'),phone=matchMedia('(max-width:45em)'),busy=false;
 function place(near){var r=near.getBoundingClientRect(),w=box.offsetWidth,h=box.offsetHeight,x=r.right+8;if(x+w>innerWidth-12)x=r.left-w-8;if(x<12)x=Math.max(12,innerWidth-w-12);box.style.left=x+'px';box.style.top=Math.max(12,Math.min(r.top,innerHeight-h-12))+'px'}
 function fit(){var r=box.getBoundingClientRect();box.style.top=Math.max(12,Math.min(r.top,innerHeight-r.height-12))+'px'}
@@ -177,7 +199,7 @@ box.addEventListener('submit',function(e){var f=e.target,b=e.submitter;if(f.meth
 box.addEventListener('toggle',function(){if(box.open)fit()},true);
 box.addEventListener('click',function(e){if(e.target===box||e.target.closest('[data-close]'))box.close()});
 // Come back to the same place on the calendar after saving.
-addEventListener('submit',function(e){if(!e.defaultPrevented&&box.contains(e.target)){s.top=scrollY;save()}});
+addEventListener('submit',function(e){if(!e.defaultPrevented&&box.contains(e.target)){read();s.top=scrollY;save()}});
 if(s.top!=null){scrollTo(0,s.top);delete s.top;save()}
 if(root.dataset.again){if(phone.matches)location.replace(root.dataset.again);else open(root.dataset.again,root.querySelector('.cal-day[data-date="'+root.dataset.day+'"]')||root)}
 })();`;
