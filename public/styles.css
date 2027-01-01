@@ -306,7 +306,7 @@ dialog.confirm::backdrop { background: rgba(0,0,0,.5); }
 .page.wide { max-width: none; } body:has(.page.wide) .site-header .inner { max-width: none; }
 .roster-month { display: flex; flex-direction: column; gap: 16px; }
 .cal-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.cal-jump { flex: 0 1 auto; margin-right: auto; } .cal-jump select { font-size: 1.4rem; font-weight: 600; min-height: 48px; }
+.cal-month { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: auto; } .cal-jump select { font-size: 1.4rem; font-weight: 600; min-height: 48px; }
 .cal-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .cal-panel { display: none; flex-direction: column; gap: 16px; } .cal-panel fieldset { border: 0; margin: 0; padding: 0; } .cal-panel legend { padding: 0; font-weight: 600; }
 .cal-panel .check.tap { min-height: 48px; } .cal-panel .check input { accent-color: var(--ink); }
@@ -334,9 +334,11 @@ dialog.confirm::backdrop { background: rgba(0,0,0,.5); }
 .cal-mini a b { min-width: 1.6em; border-radius: 999px; background: var(--red); color: #fff; text-align: center; } .cal-mini a[aria-current] { background: var(--ink); color: #fff; }
 @media (min-width: 75.01em) { .panel-open .cal-body { grid-template-columns: 16rem minmax(0, 1fr); } }
 @media (max-width: 62em) { .cal-day { padding-inline: 3px; } .cal-number { margin-inline: -3px; } .cal-item { padding-inline: 5px; } .cal-grid .until { display: none; } }
-@media (max-width: 45em) { .cal-grid, .roster-month .cal-panel, .cal-panel-button, .cal-wide, .cal-bar .cal-bar-add { display: none; } .cal-phone { display: flex; } .cal-jump { order: -1; flex: 1 0 100%; }
+@media (max-width: 45em) { .cal-grid, .roster-month .cal-panel, .cal-panel-button, .cal-wide, .cal-bar .cal-bar-add { display: none; } .cal-phone { display: flex; } .cal-month { order: -1; flex: 1 0 100%; justify-content: space-between; gap: 8px 6px; container-type: inline-size; } .cal-month .btn { flex: none; padding-inline: 10px; } .cal-jump { flex: 1 1 0; min-width: 0; } .cal-jump select { width: 100%; padding-inline: 8px; }
   /* Seven columns have to fit, so very large text stops growing here. The chosen day below keeps its full size. */
-  .cal-jump select { font-size: min(1.4rem, 7vw); } .cal-mini .cal-names span { font-size: min(1rem, 4.6vw); } .cal-mini a { font-size: min(1rem, 5.6vw); } }
+  .cal-jump select { font-size: min(1.1rem, 7vw); } .cal-mini .cal-names span { font-size: min(1rem, 4.6vw); } .cal-mini a { font-size: min(1rem, 5.6vw); } }
+/* Very large text on a phone: the month gets a row of its own, with the arrows under its two ends */
+@container (max-width: 18em) { .cal-jump { order: -1; flex-basis: 100%; } }
 /* One shift: a box beside its day on the calendar, or a page of its own on a phone */
 .page.wide > .notice-ok { position: sticky; top: 8px; z-index: 2; }
 .shift-page { width: 100%; max-width: 560px; }
