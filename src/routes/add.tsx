@@ -9,7 +9,7 @@ import { render, form, withMsg } from '../lib/page';
 import { PhoneShell, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm } from '../lib/auth';
 import { canEditCalendar, createClosure, createNote, createOneOff, activeVolunteers, rosteredEmails } from '../lib/calendar';
-import { ADD_PHOTO, ASKS, KINDS, isEvent, needsVolunteers, nextStep, outsideHours, priceCents, priceText, problem, steps, type Answers, type Step } from '../lib/addflow';
+import { ADD_PHOTO, ASKS, KINDS, isEvent, needsVolunteers, isGoldCoin, GOLD_COIN, nextStep, outsideHours, priceCents, priceLabel, problem, steps, type Answers, type Step } from '../lib/addflow';
 import { calendarUrl } from './roster_shift';
 import { closureFor } from '../lib/roster';
 import { createEventEntry } from '../lib/entries';
@@ -103,6 +103,7 @@ addFlow.get('/', async (c) => {
   // Ticked volunteers arrive as who=1&who=2 and travel on as who=1,2.
   const a = clean((k) => (k === 'who' ? params.who?.join(',') : params[k]?.[0]));
   if (c.req.query('free')) a.price = '0';
+  if (c.req.query('gold')) a.price = GOLD_COIN;
   if (a.kind === 'event' && !canPublish(c)) delete a.kind;
   const path = steps(a);
   const wrong = problem(a, now);
@@ -221,13 +222,32 @@ async function screen(c: C, ask: Ask, now: string) {
   if (step === 'price') {
     return (
       <Question {...ask} title="Price">
-        <label class="field">Dollars<input name="price" required inputmode="decimal" autocomplete="off" value={a.price} /></label>
+        <label class="field">Dollars<input name="price" required inputmode="decimal" autocomplete="off" value={isGoldCoin(a.price) ? '' : a.price} /></label>
         <Next />
+        <button class="btn btn-big btn-block" name="gold" value="1" formnovalidate>{GOLD_COIN}</button>
         <button class="btn btn-big btn-block" name="free" value="1" formnovalidate>Free</button>
       </Question>
     );
   }
-  if (step === 'book') return <YesNo {...ask} name="book" title="Take bookings here?" />;
+  if (step === 'book') {
+    return (
+      <Question {...ask} title="Take bookings?">
+        <div class="stack">
+          <Choice name="book" value="yes">Yes, here</Choice>
+          <Choice name="book" value="other">On another website</Choice>
+          <Choice name="book" value="no">No</Choice>
+        </div>
+      </Question>
+    );
+  }
+  if (step === 'link') {
+    return (
+      <Question {...ask} title="Where do people book?">
+        <label class="field">Web address<input name="link" required maxlength={300} inputmode="url" autocomplete="off" placeholder="https://" value={a.link} /></label>
+        <Next />
+      </Question>
+    );
+  }
   if (step === 'places') {
     return (
       <Question {...ask} title="How many places?">
@@ -306,8 +326,8 @@ async function check(c: C, { a, box }: Ask) {
     if (event) {
       rows.push(
         ['Time', times(a.start!, a.end!)],
-        ['Price', priceText(priceCents(a.price)!)],
-        ['Bookings', a.book === 'yes' ? `${a.places} places${a.kids === 'yes' ? ', children' : ''}` : 'No'],
+        ['Price', priceLabel(a.price!)],
+        ['Bookings', a.book === 'yes' ? `${a.places} places${a.kids === 'yes' ? ', children' : ''}` : a.book === 'other' ? <span style="overflow-wrap:anywhere">{a.link}</span> : 'No'],
         ['Website', 'Publishes now'],
         ['Description', <span style="white-space:pre-wrap;overflow-wrap:anywhere">{a.about}</span>],
       );
@@ -391,7 +411,7 @@ addFlow.post('/', async (c) => {
     const shift = volunteers ? shiftFrom(a) : null;
     const people = shift ? (await activeVolunteers(c.env.DB)).filter((v) => shift.who.includes(v.id)) : [];
     const made = await createEventEntry(c, f.token || randomToken(12), {
-      title: a.name!, date, start: a.start!, end: a.end!, type: a.type!, about: a.about!, cents: priceCents(a.price)!, photoKey,
+      title: a.name!, date, start: a.start!, end: a.end!, type: a.type!, about: a.about!, cents: priceCents(a.price)!, price: priceLabel(a.price!), link: a.book === 'other' ? a.link! : '', photoKey,
       bookings: a.book === 'yes' ? { places: Number(a.places), children: a.kids === 'yes' } : null,
       shift: shift && { start: shift.start, end: shift.end, volunteers: shift.volunteers, max: shift.max, note: a.note ?? '', notify: a.notify === 'yes', lined: people },
     });

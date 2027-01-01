@@ -6,7 +6,7 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../env';
 import { audit } from './audit';
 import { createClosure, createOneOff, onOneOff, removeOneOff, rosteredEmails, type OneOff, type OnShift } from './calendar';
-import { priceText } from './addflow';
+import { priceLabel } from './addflow';
 import { webState, type WebState } from './comingup';
 import type { ExtraShift } from './defaults';
 import { sendEmail } from './email';
@@ -19,6 +19,10 @@ type C = Context<AppEnv>;
 
 export type NewEvent = {
   title: string; date: string; start: string; end: string; type: string; about: string; cents: number;
+  /** As the website shows it. */
+  price: string;
+  /** Where to book, when that is on another website. */
+  link: string;
   photoKey: string | null;
   bookings: { places: number; children: boolean } | null;
   shift: Pick<OneOff, 'start' | 'end' | 'volunteers' | 'max' | 'note' | 'notify' | 'lined'> | null;
@@ -38,7 +42,7 @@ export async function createEventEntry(c: C, token: string, x: NewEvent): Promis
     .bind(token, x.title, x.date, x.start, x.end, x.type, me).run();
   if (!made.meta.changes) return null;
   const id = Number(made.meta.last_row_id);
-  let bookingLink = '';
+  let bookingLink = x.link;
   if (x.bookings) {
     const w = await db.prepare('INSERT INTO workshops (title, date, start_time, end_time, places, price_cents, children) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(x.title, x.date, x.start, x.end, x.bookings.places, x.cents, x.bookings.children ? 1 : 0).run();
@@ -46,7 +50,7 @@ export async function createEventEntry(c: C, token: string, x: NewEvent): Promis
     const url = `${c.env.BASE_URL}/workshops/${w.meta.last_row_id}`; // the website's "Book a place"
     if (webAddress(url)) bookingLink = url; // not on a developer's localhost
   }
-  const data: EventData = { ...EMPTY_EVENT, title: x.title, type: x.type, date: x.date, startTime: x.start, endTime: x.end, price: priceText(x.cents), summary: x.about, bookingLink };
+  const data: EventData = { ...EMPTY_EVENT, title: x.title, type: x.type, date: x.date, startTime: x.start, endTime: x.end, price: x.price, summary: x.about, bookingLink };
   const change = await db.prepare(`INSERT INTO website_changes (action, title, data, photo_key, created_by) VALUES ('add', ?, ?, ?, ?)`).bind(x.title, JSON.stringify(data), x.photoKey, me).run();
   const changeId = Number(change.meta.last_row_id);
   await db.prepare('UPDATE calendar_entries SET change_id = ? WHERE id = ?').bind(changeId, id).run();
@@ -188,7 +192,7 @@ async function lineUp(c: C, row: Row, last: Change, action: 'edit' | 'remove', d
 }
 
 // ---------- Changing ----------
-export type Values = Partial<Record<'name' | 'date' | 'last' | 'start' | 'end' | 'type' | 'about' | 'price' | 'nophoto' | 'places' | 'kids' | 'from' | 'to' | 'volunteers' | 'max' | 'note' | 'public' | 'banner' | 'notify', string>>;
+export type Values = Partial<Record<'name' | 'date' | 'last' | 'start' | 'end' | 'type' | 'about' | 'price' | 'link' | 'nophoto' | 'places' | 'kids' | 'from' | 'to' | 'volunteers' | 'max' | 'note' | 'public' | 'banner' | 'notify', string>>;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -212,6 +216,8 @@ export function changeProblem(e: Entry, v: Values, cents: number | null, now: st
     if (!EVENT_TYPES.includes(v.type ?? '')) return 'Please choose what kind of event it is.';
     if (!v.about) return 'Please write a description.';
     if (v.price && cents == null) return 'Please type the price as a number.';
+    // An address already on the website is left alone, whatever it looks like.
+    if (v.link && v.link !== e.web.data.bookingLink && !webAddress(v.link)) return 'That web address doesn’t look right. It should start with https://';
   }
   if ((e.web || e.workshop) && !goodTimes(v.start, v.end) && (e.web || v.start || v.end)) return 'The finish must be after the start.';
   if (e.workshop) {
@@ -292,7 +298,7 @@ export async function changeEntry(c: C, e: Entry, v: Values, cents: number | nul
     await db.prepare('UPDATE calendar_entries SET title = ?, date = ?, start = ?, "end" = ?, type = ? WHERE id = ?').bind(name, date, v.start!, v.end!, v.type ?? e.row.type, e.row.id).run();
     const web = e.web;
     if (web && web.state !== 'off') {
-      const data: EventData = { ...web.data, title: name, type: v.type!, date, startTime: v.start!, endTime: v.end!, summary: v.about!, price: v.price ? priceText(cents!) : web.data.price, image: v.nophoto || photoKey ? '' : web.data.image };
+      const data: EventData = { ...web.data, title: name, type: v.type!, date, startTime: v.start!, endTime: v.end!, summary: v.about!, price: v.price ? priceLabel(v.price) : web.data.price, bookingLink: e.workshop ? web.data.bookingLink : v.link ?? '', image: v.nophoto || photoKey ? '' : web.data.image };
       const photo = v.nophoto ? null : photoKey ?? (waiting(web.change) ? web.change.photo_key : null);
       const same = photo === web.change.photo_key && JSON.stringify(data) === JSON.stringify(web.data);
       if (!same || web.state === 'pending' || web.state === 'leaving') {

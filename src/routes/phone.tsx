@@ -86,7 +86,6 @@ phone.get('/more', async (c) => {
       <a class="home-btn" href="/my-shifts#regular">My regular shift</a>
       <a class="home-btn" href="/my-shifts#away">Tell us you'll be away</a>
       <a class="home-btn" href="/membership">{mem.member ? 'My membership' : 'Join the Arts Centre'}</a>
-      {can(c, 'website.edit') || can(c, 'website.publish') || can(c, 'committee.edit') ? <a class="home-btn" href="/website">Update the website</a> : null}
       <a class="home-btn" href="/settings">Emails I get</a>
       <a class="home-btn" href="/home-screen">Put Rain Moth on my home screen</a>
       <form method="post" action="/sign-out"><button class="home-btn quiet">Sign out</button></form>

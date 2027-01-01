@@ -189,7 +189,6 @@ const COMMITTEE_NAV: [CommitteeSection, string][] = [
 ];
 /** Tabs under each menu item. */
 const COMMITTEE_TABS: Partial<Record<CommitteeSection, [string, string][]>> = {
-  Roster: [['Calendar', '/committee/roster'], ['Website', '/website']],
   People: [['Everyone', '/committee/people'], ['Members', '/committee/members'], ['Friends of the Rain Moth', '/committee/people/friends'], ['Phone list', '/committee/people/phone-list'], ['Tablets', '/committee/people/tablets']],
   'Artists and stock': [['Stock', '/committee/stock'], ['Applications', '/committee/applications'], ['Shop items', '/committee/settings/shop']],
   Records: [['Maintenance and incidents', '/committee/records'], ['Reports', '/committee/reports'], ['Registers', '/committee/registers'], ['Register of members', '/committee/members/register'], ['Change history', '/committee/settings/history']],
@@ -203,7 +202,6 @@ const NAV_NEEDS: Record<string, string[]> = {
   Applications: ['applications'],
   Registers: ['registers'],
   Tablets: ['people.manage'],
-  Website: ['committee.edit', 'website.edit', 'website.publish'],
 };
 function allowedNav(name: string): boolean {
   const need = NAV_NEEDS[name];

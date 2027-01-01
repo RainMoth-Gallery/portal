@@ -8,7 +8,7 @@ import { entryUrl, loadComingUp, type ComingUp } from '../lib/comingup';
 import { msg } from '../lib/page';
 import { monthName, prettyDate, today } from '../lib/time';
 import { Pill } from '../views/ui';
-import { BOX_SCRIPT, NeedButton, ViewSwitch } from './roster_month';
+import { BOX_SCRIPT, NeedButton, ViewSwitch, WebsiteChanges } from './roster_month';
 import { shiftUrl } from './roster_shift';
 import { canApprove as canPublish } from './website';
 
@@ -40,6 +40,7 @@ export async function RosterList({ c }: { c: Context<AppEnv> }) {
       <div class="cal-bar">
         <ViewSwitch view="list" />
         <NeedButton c={c} />
+        <WebsiteChanges c={c} small />
         {edit ? <a class="btn btn-sm btn-danger" href="/committee/entry/close-today">Close today</a> : null}
         {edit ? <a class="btn btn-sm btn-primary" href="/committee/add" data-box>Add to calendar</a> : null}
       </div>

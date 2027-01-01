@@ -187,9 +187,8 @@ describe('things added before entries existed', () => {
     expect(t.rows('SELECT * FROM closures')).toHaveLength(1);
   });
 
-  it('keeps the old tab addresses working and leaves website editors their pages', async () => {
+  it('keeps the old tab addresses working', async () => {
     const t = await old();
     for (const p of ['coming-up', 'closures', 'one-off', 'whats-on']) expect((await t.committee.get(`/committee/roster/${p}`)).headers.get('location')).toBe('/committee/roster?view=list');
-    expect((await t.as(4).get('/website')).status).toBe(200);
   });
 });

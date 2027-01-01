@@ -11,6 +11,7 @@ import { entryUrl, loadComingUp, type ComingUp } from '../lib/comingup';
 import { addMonths, monthChoices, monthWeeks } from '../lib/month';
 import { LIST, shiftUrl } from './roster_shift';
 import { msg } from '../lib/page';
+import { canApprove as canPublish } from './website';
 import { monthName, prettyDate, prettyTime, today } from '../lib/time';
 
 type C = Context<AppEnv>;
@@ -29,6 +30,9 @@ export const ViewSwitch = ({ view }: { view: 'month' | 'list' }) => (
     <a href={LIST} aria-current={view === 'list' ? 'page' : undefined}>List</a>
   </nav>
 );
+
+/** What has changed on rainmoth.org lately, with Undo. */
+export const WebsiteChanges = ({ c, small }: { c: C; small?: boolean }) => (canPublish(c) ? <a class={`btn ${small ? 'btn-sm' : 'btn-block'}`} href="/website">Website changes</a> : null);
 
 /** How many shifts volunteers could still sign up for. Opens the list of them. */
 export async function NeedButton({ c, block }: { c: C; block?: boolean }) {
@@ -126,6 +130,7 @@ export async function RosterMonth({ c }: { c: C }) {
           {need}
           <fieldset><legend>Show</legend>{SHOW.map(([k, label]) => <label class="check tap"><input type="checkbox" id={`show-${k}`} checked />{label}</label>)}</fieldset>
           <label class="field">Whose shifts<select id="whose" autocomplete="off"><option value="">Everyone</option>{people.map((p) => <option value={String(p.id)}>{p.name}</option>)}</select></label>
+          <WebsiteChanges c={c} />
           {edit ? <a class="btn btn-block btn-danger" href="/committee/entry/close-today">Close today</a> : null}
         </aside>
         <div class="cal-grid">
@@ -160,6 +165,7 @@ export async function RosterMonth({ c }: { c: C }) {
           <h2 id="day">{prettyDate(day, true)}</h2>
           <div class="cal-list">{dayItems(day)}</div>
           {edit && day >= now ? <a class="btn btn-primary btn-block" href={`/committee/add?date=${day}`}>Add to this day</a> : null}
+          <WebsiteChanges c={c} />
           {edit ? <a class="btn btn-block btn-danger" href="/committee/entry/close-today">Close today</a> : null}
         </div>
       </div>

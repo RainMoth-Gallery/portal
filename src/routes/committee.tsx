@@ -174,7 +174,7 @@ committee.get('/roster/open', async (c) => {
   const days = await buildRoster(db, s, now, all ? lastSignupDay(s, now) : addDays(now, weeks * 7 - 1));
   const open = days.flatMap((d) => d.slots.map((x) => ({ ...x, date: d.date }))).filter((x) => x.open > 0 && !x.past);
   return render(c, 'Shifts that need someone', (
-    <CommitteeShell active="Roster" tab="Calendar">
+    <CommitteeShell active="Roster">
       <p><a href="/committee/roster">‹ Roster</a></p>
       <h1>Shifts that need someone</h1>
       <Flash msg={msg(c)} />
@@ -196,7 +196,7 @@ committee.get('/roster', async (c) => {
   const alerts = await shiftAlerts(c.env.DB, today(s.gallery.timezone));
   const tz = s.gallery.timezone;
   return render(c, 'Roster', (
-    <CommitteeShell active="Roster" tab="Calendar" wide>
+    <CommitteeShell active="Roster" wide>
       <h1 class="visually-hidden">Roster</h1>
       {c.req.query('shift') ? null : <Flash msg={msg(c)} />}
       {alerts.length ? (
@@ -238,7 +238,7 @@ committee.get('/roster/shift', async (c) => {
   // The box on the calendar asks for just this part.
   if (month) return c.html(body);
   return render(c, 'Change a shift', (
-    <CommitteeShell active="Roster" tab="Calendar">
+    <CommitteeShell active="Roster">
       <p><a class="btn btn-sm" href={calendarUrl(date)}>‹ Roster</a></p>
       <div class="shift-page">{body}</div>
     </CommitteeShell>
