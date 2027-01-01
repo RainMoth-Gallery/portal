@@ -107,6 +107,7 @@ export const DEFAULTS = {
     banking: ['treasurer'],
     committee_messages: ['committee'],
     applications: ['committee'],
+    workshops: ['committee'],
     website: ['committee'],
   },
   // Roles → permissions. Add roles here without code changes.
@@ -151,6 +152,7 @@ export const DEFAULTS = {
     committee_flag: { subject: 'Committee: note from {{name}}', body: '{{body}}' },
     must_read: { subject: 'Please read: {{title}}', body: 'The committee has marked "{{title}}" as must-read.\n\n{{link}}' },
     weekly_digest: { subject: 'Rain Moth week in review', body: '{{digest}}' },
+    workshop_booked: { subject: 'You’re booked: {{workshop}}', body: 'Hi {{name}},\n\nThank you for booking.\n\n{{workshop}}\n{{when}}\nPlaces for: {{names}}\n\n{{pay}}\n\nCan’t come? Cancel here so someone else can have the place:\n{{link}}' },
     application_received: { subject: 'Application received: {{call}}', body: 'Hi {{name}},\n\nThank you for applying for {{call}}. The committee will let you know by email.' },
     application_accepted: { subject: 'Your application: {{call}}', body: 'Hi {{name}},\n\nGood news: your application for {{call}} has been accepted. We will be in touch about drop-off dates.' },
     application_declined: { subject: 'Your application: {{call}}', body: 'Hi {{name}},\n\nThank you for applying for {{call}}. Unfortunately we are not able to include your work this time.' },

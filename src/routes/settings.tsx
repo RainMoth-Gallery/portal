@@ -412,7 +412,7 @@ settingsRoutes.get('/:section', async (c) => {
       ));
     }
     case 'alerts': {
-      const labels: Record<string, string> = { not_opened: 'Gallery not opened on time', lone_volunteer: 'Volunteer hasn’t ended their shift', incidents: 'Incident reports', maintenance: 'Hazards and repairs', child_safety: 'Child safety concerns', banking: 'Cash for banking and takings differences', committee_messages: 'Messages to the committee', applications: 'New artist applications', website: 'Website changes waiting for an OK' };
+      const labels: Record<string, string> = { not_opened: 'Gallery not opened on time', lone_volunteer: 'Volunteer hasn’t ended their shift', incidents: 'Incident reports', maintenance: 'Hazards and repairs', child_safety: 'Child safety concerns', banking: 'Cash for banking and takings differences', committee_messages: 'Messages to the committee', applications: 'New artist applications', workshops: 'Workshop sign-ups and cancellations', website: 'Website changes waiting for an OK' };
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Who gets alerts" intro={`Role names or email addresses, separated by commas. Roles: ${Object.keys(s.roles).join(', ')}.`}>
           {Object.keys(DEFAULTS.alerts).map((k) => <F label={labels[k] ?? k} name={k} value={((s.alerts as any)[k] ?? []).join(', ')} />)}
