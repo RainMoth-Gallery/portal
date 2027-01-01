@@ -340,3 +340,6 @@ dialog.confirm::backdrop { background: rgba(0,0,0,.5); }
 .shift-person details form, .shift-more form { margin-top: 12px; }
 dialog.shift-box { position: fixed; margin: 0; width: min(28rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 20px; border: 1.5px solid var(--ink); border-radius: 16px; color: var(--ink); box-shadow: 0 12px 40px rgba(0,0,0,.3); }
 dialog.shift-box::backdrop { background: rgba(0,0,0,.25); }
+.shift-body form h2 { font-size: 1.35rem; font-weight: 600; }
+.pick-list { display: flex; flex-direction: column; } .shift-box .pick-list { max-height: 19rem; overflow-y: auto; border: 1.5px solid var(--line-strong); border-radius: var(--radius); padding: 0 14px; }
+.shift-body h2:focus { outline: none; box-shadow: none; }

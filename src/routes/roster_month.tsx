@@ -57,7 +57,7 @@ export async function RosterMonth({ c }: { c: C }) {
     const text = x.open ? (names ? `${names} + ${x.open} ${x.past ? 'short' : 'needed'}` : x.past ? 'Nobody' : 'Nobody yet') : names;
     const body = <><Times a={x.start} b={x.end} />{x.oneOff ? <b>{x.label}</b> : null}<b>{text}</b></>;
     const common = { class: `cal-item ${state}`, 'data-kind': 'shift', 'data-people': ` ${x.people.map((p) => p.id).join(' ')} ` };
-    return edit ? <a {...common} href={shiftUrl(x.date, x.slot)} data-shift>{body}</a> : <span {...common}>{body}</span>;
+    return edit ? <a {...common} href={shiftUrl(x.date, x.slot)} data-box>{body}</a> : <span {...common}>{body}</span>;
   };
   const itemChip = (x: ComingUp) => {
     const kind = x.kind === 'closure' ? 'closed' : x.kind === 'note' ? 'note' : 'event';
@@ -99,12 +99,12 @@ export async function RosterMonth({ c }: { c: C }) {
           <noscript><button class="btn btn-sm">Show</button></noscript>
         </form>
         <a class="btn btn-sm cal-wide" href="/committee/settings/hours">Opening hours</a>
-        {edit ? <a class="btn btn-sm btn-primary cal-bar-add" href="/committee/add">Add to calendar</a> : null}
+        {edit ? <a class="btn btn-sm btn-primary cal-bar-add" href="/committee/add" data-box>Add to calendar</a> : null}
       </div>
       {coming.websiteRead ? null : <p class="notice notice-warn">Website events are missing.</p>}
       <div class="cal-body">
         <aside class="cal-panel" id="cal-panel" aria-label="Calendar panel">
-          {edit ? <a class="btn btn-primary btn-block" href="/committee/add">Add to calendar</a> : null}
+          {edit ? <a class="btn btn-primary btn-block" href="/committee/add" data-box>Add to calendar</a> : null}
           <a class={`btn btn-block ${needed ? 'btn-danger' : ''}`} href={`${BASE}/open?weeks=all`}>{needText}</a>
           <fieldset><legend>Show</legend>{SHOW.map(([k, label]) => <label class="check tap"><input type="checkbox" id={`show-${k}`} checked />{label}</label>)}</fieldset>
           <label class="field">Whose shifts<select id="whose" autocomplete="off"><option value="">Everyone</option>{people.map((p) => <option value={String(p.id)}>{p.name}</option>)}</select></label>
@@ -118,7 +118,7 @@ export async function RosterMonth({ c }: { c: C }) {
                 const number = <span>{dayNumber(d)}{d.startsWith(month) ? '' : ` ${monthName(d).slice(0, 3)}`}</span>;
                 return (
                   <section class={`cal-day ${d === now ? 'today' : ''} ${d.startsWith(month) ? '' : 'other'} ${shut(d) ? 'shut' : ''}`} aria-label={prettyDate(d, true)} data-date={d}>
-                    {edit && d >= now ? <a class="cal-number" href={`/committee/add?date=${d}`} aria-label={`Add to ${prettyDate(d, true)}`}>{number}</a> : <div class="cal-number">{number}</div>}
+                    {edit && d >= now ? <a class="cal-number" data-box href={`/committee/add?date=${d}`} aria-label={`Add to ${prettyDate(d, true)}`}>{number}</a> : <div class="cal-number">{number}</div>}
                     {dayItems(d)}
                   </section>
                 );
@@ -145,7 +145,7 @@ export async function RosterMonth({ c }: { c: C }) {
           {edit ? <a class="btn btn-block btn-danger" href="/committee/entry/close-today">Close today</a> : null}
         </div>
       </div>
-      <dialog class="shift-box" id="shift-box" aria-labelledby="shift-title" />
+      <dialog class="shift-box" id="cal-box" aria-labelledby="shift-title" />
       {raw(`<script>${SCRIPT}</script>`)}
     </div>
   );
@@ -163,11 +163,18 @@ whose.value=s.whose||'';if(whose.selectedIndex<0)whose.value='';
 whose.onchange=function(){s.whose=whose.value;save();fade()};
 btn.onclick=function(){s.panel=!root.classList.contains('panel-open');save();panel()};
 btn.hidden=false;wide.addEventListener('change',panel);panel();fade();
-var box=document.getElementById('shift-box'),phone=matchMedia('(max-width:45em)'),busy=false;
+var box=document.getElementById('cal-box'),phone=matchMedia('(max-width:45em)'),busy=false;
 function place(near){var r=near.getBoundingClientRect(),w=box.offsetWidth,h=box.offsetHeight,x=r.right+8;if(x+w>innerWidth-12)x=r.left-w-8;if(x<12)x=Math.max(12,innerWidth-w-12);box.style.left=x+'px';box.style.top=Math.max(12,Math.min(r.top,innerHeight-h-12))+'px'}
-function open(href,near){if(busy)return;busy=true;fetch(href+'&box='+root.dataset.month).then(function(r){return r.ok?r.text():''}).then(function(t){busy=false;if(t.indexOf('class="shift-body"')<0||t.indexOf('<html')>=0){location.href=href;return}box.innerHTML=t;box.showModal();place(near)}).catch(function(){location.href=href})}
-root.addEventListener('click',function(e){var a=e.target.closest('a[data-shift]');if(!a||phone.matches||!window.HTMLDialogElement||e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();open(a.href,a.closest('.cal-day')||a)});
-box.addEventListener('toggle',function(){if(!box.open)return;var r=box.getBoundingClientRect();box.style.top=Math.max(12,Math.min(r.top,innerHeight-r.height-12))+'px'},true);
+function fit(){var r=box.getBoundingClientRect();box.style.top=Math.max(12,Math.min(r.top,innerHeight-r.height-12))+'px'}
+// Shows one step in the box. Anything that isn't a step (signed out, an event's own questions) opens as a page.
+function open(href,near){if(busy)return;busy=true;var u=new URL(href,location.href);u.searchParams.set('box',root.dataset.month);
+fetch(u).then(function(r){return r.ok?r.text():''}).then(function(t){busy=false;if(t.indexOf('class="shift-body"')<0||t.indexOf('<html')>=0){location.href=href;return}
+box.innerHTML=t;if(near){box.showModal();place(near)}else fit();
+var f=box.querySelector('form input:not([type=hidden]),form textarea,form select'),h=box.querySelector('h2');if(!f||box.querySelector('.shift-person')){h.tabIndex=-1;f=h}f.focus()}).catch(function(){location.href=href})}
+root.addEventListener('click',function(e){var a=e.target.closest('a[data-box]');if(!a||phone.matches||!window.HTMLDialogElement||e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();open(a.href,a.closest('.cal-day')||a)});
+box.addEventListener('click',function(e){var a=e.target.closest('a[data-step]');if(a){e.preventDefault();open(a.href)}});
+box.addEventListener('submit',function(e){var f=e.target,b=e.submitter;if(f.method!=='get')return;e.preventDefault();var q=new URLSearchParams(new FormData(f));if(b&&b.name)q.append(b.name,b.value);open(f.getAttribute('action')+'?'+q)});
+box.addEventListener('toggle',function(){if(box.open)fit()},true);
 box.addEventListener('click',function(e){if(e.target===box||e.target.closest('[data-close]'))box.close()});
 // Come back to the same place on the calendar after saving.
 addEventListener('submit',function(e){if(!e.defaultPrevented&&box.contains(e.target)){s.top=scrollY;save()}});

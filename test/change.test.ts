@@ -4,7 +4,7 @@ import { testPortal, sent } from './portal';
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2027-01-05T00:00:00Z')); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-const full = { name: 'Clay day', date: '2027-02-06', closed: 'no', start: '10:00', end: '12:00', public: 'event', type: 'Workshop', about: 'Make a pot.', photo: 'none', price: '40', book: 'yes', places: '8', vol: 'yes', from: '09:30', to: '12:30', count: '2', max: '3', who: '2', token: 'token-1' };
+const full = { kind: 'event', name: 'Clay day', date: '2027-02-06', start: '10:00', end: '12:00', type: 'Workshop', about: 'Make a pot.', photo: 'none', price: '40', book: 'yes', places: '8', kids: 'no', vol: 'yes', from: '09:30', to: '12:30', count: '2', who: '2', nonote: '1', notify: 'no', token: 'token-1' };
 
 /** A full event with one person on the shift and two bookings, one paid and one with an email. */
 async function withEvent() {
