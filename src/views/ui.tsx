@@ -231,7 +231,7 @@ const OtherAreas: FC = () => {
 export const Pill: FC<{ color: 'red' | 'olive' | 'mustard' | 'cream' | 'grey' | 'dark'; children?: Child }> = ({ color, children }) => <span class={`pill pill-${color}`}>{children}</span>;
 
 export const Choices: FC<{ name: string; options: string[]; cols: number; selected?: string | null; required?: boolean }> = ({ name, options, cols, selected, required }) => (
-  <div class="choices" style={`grid-template-columns:repeat(${cols},minmax(0,1fr))`}>
+  <div class="choices" style={`--cols:${cols}`}>
     {options.map((o) => (
       <label class="choice">
         <input type="radio" name={name} value={o} checked={selected === o} required={required} />

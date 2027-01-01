@@ -77,10 +77,10 @@ export async function MessageList({ c, tab, base, compact = false, authorId, rea
         <h2>Leave a message{reader ? <small class="muted" style="font-weight:400">, from {reader.name}</small> : null}</h2>
         <fieldset style="border:0;padding:0;margin:0" class="stack">
           <legend class="field" style="font-weight:500">Who is it for?</legend>
-          <div class="choices" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+          <div class="choices" style="--cols:2">
             <label class="choice"><input type="radio" name="audience" value="shift" checked={tab === 'shift'} /><span>Next shift</span></label>
             <label class="choice"><input type="radio" name="audience" value="committee" checked={tab === 'committee'} /><span>Committee</span></label>
-            {isCommittee ? <label class="choice" style="grid-column:span 2"><input type="radio" name="audience" value="volunteers" /><span>All volunteers (from the committee)</span></label> : null}
+            {isCommittee ? <label class="choice" style="grid-column:1 / -1"><input type="radio" name="audience" value="volunteers" /><span>All volunteers (from the committee)</span></label> : null}
           </div>
         </fieldset>
         <label class="field">Message<textarea name="body" required placeholder="Type your message" /></label>

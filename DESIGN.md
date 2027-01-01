@@ -113,6 +113,9 @@ Use the colours, Poppins font and components already in `public/styles.css` and 
 matching rainmoth.org. Add a new style only when nothing there will do. If a component breaks a
 rule here, fix the component.
 
+For columns, use `.grid2`, `.grid3` or `.choices` and set `--cols`: they drop to fewer columns when
+the text is large. Don't set `grid-template-columns` with a fixed count.
+
 ## Before a screen is finished
 
 - Check it at 390px wide, and again with text at 150% and 200%. Check desk screens at 1024x768.

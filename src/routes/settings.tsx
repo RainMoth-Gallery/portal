@@ -161,8 +161,8 @@ settingsRoutes.get('/:section', async (c) => {
                       <td><input type="hidden" name={`d${di}_s${si}_id`} value={sh?.id ?? ''} /><input name={`d${di}_s${si}_label`} value={sh?.label ?? ''} placeholder="e.g. 10–1" aria-label="Shift name" /></td>
                       <td><input type="time" name={`d${di}_s${si}_start`} value={sh?.start ?? ''} aria-label="Starts" /></td>
                       <td><input type="time" name={`d${di}_s${si}_end`} value={sh?.end ?? ''} aria-label="Ends" /></td>
-                      <td><input type="number" min={1} max={6} name={`d${di}_s${si}_vols`} value={String(sh?.volunteers ?? 1)} aria-label="Volunteers needed" style="max-width:90px" /></td>
-                      <td><input type="number" min={1} max={6} name={`d${di}_s${si}_max`} value={String(sh ? shiftMax(sh) : 1)} aria-label="Most allowed" style="max-width:90px" /></td>
+                      <td><input type="number" min={1} max={6} name={`d${di}_s${si}_vols`} value={String(sh?.volunteers ?? 1)} aria-label="Volunteers needed" style="max-width:5.625rem" /></td>
+                      <td><input type="number" min={1} max={6} name={`d${di}_s${si}_max`} value={String(sh ? shiftMax(sh) : 1)} aria-label="Most allowed" style="max-width:5.625rem" /></td>
                     </tr>
                   ))}
                 </tbody></table></div>
@@ -230,7 +230,7 @@ settingsRoutes.get('/:section', async (c) => {
           <table class="data"><thead><tr><th>Type</th><th>Fee per year</th></tr></thead><tbody>
             {types.map((t, i) => (
               <tr><td><input type="hidden" name={`ty${i}_id`} value={t.id} /><input name={`ty${i}_name`} value={t.name} placeholder="e.g. Family" aria-label="Type name" /></td>
-                <td><input name={`ty${i}_fee`} value={t.id ? (t.fee_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:120px" aria-label="Fee" /></td></tr>
+                <td><input name={`ty${i}_fee`} value={t.id ? (t.fee_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:7.5rem" aria-label="Fee" /></td></tr>
             ))}
           </tbody></table>
           <p class="small muted">Clear a type's name to remove it. Honorary Life Members (rule 6.4) are marked on the member and pay nothing.</p>
@@ -281,8 +281,8 @@ settingsRoutes.get('/:section', async (c) => {
               <tr>
                 <td>{i.code}</td>
                 <td><input name={`i${i.id}_title`} value={i.title} aria-label="Item name" /></td>
-                <td><input name={`i${i.id}_price`} value={i.price_cents != null ? (i.price_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:110px" aria-label="Price" /></td>
-                <td><input name={`i${i.id}_qty`} value={i.qty ?? ''} inputmode="numeric" style="max-width:90px" aria-label="In stock" /></td>
+                <td><input name={`i${i.id}_price`} value={i.price_cents != null ? (i.price_cents / 100).toFixed(2) : ''} inputmode="decimal" style="max-width:6.875rem" aria-label="Price" /></td>
+                <td><input name={`i${i.id}_qty`} value={i.qty ?? ''} inputmode="numeric" style="max-width:5.625rem" aria-label="In stock" /></td>
                 <td><input type="checkbox" name={`i${i.id}_tile`} value="1" checked={!!i.quick_tile} aria-label="Quick button" /></td>
                 <td><input type="checkbox" name={`i${i.id}_hide`} value="1" checked={i.status !== 'in_gallery'} aria-label="Hide" /></td>
               </tr>
@@ -318,7 +318,7 @@ settingsRoutes.get('/:section', async (c) => {
                 <F label="Photo link (optional)" name={`o${i}_photo`} value={st.photo} />
                 <label class="field">…or upload a photo<input type="file" name={`o${i}_file`} accept="image/*" /></label>
               </div>
-              {st.photo ? <img src={st.photo} alt="" style="max-width:200px;border-radius:8px" /> : null}
+              {st.photo ? <img src={st.photo} alt="" style="max-width:12.5rem;border-radius:8px" /> : null}
             </div>
           ))}
           <TA label="Lock-up ticks at the end of a shift (one per line)" name="close" value={s.checklists.close.join('\n')} />
@@ -423,7 +423,7 @@ settingsRoutes.get('/:section', async (c) => {
       const roles = Object.keys(s.roles);
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Roles and permissions" intro="People can have several roles. Give someone a role on their page under People. Add a role by typing its name in the last column. Only roles with “Change roles and permissions” (normally the chair, treasurer and secretary) can change this page or give anyone a role other than volunteer or artist.">
-          <div class="scroll-x"><table class="data"><thead><tr><th>Permission</th>{roles.map((r) => <th>{r.replace(/_/g, ' ')}</th>)}<th><input name="new_role" placeholder="New role" style="min-width:120px" aria-label="New role name" /></th></tr></thead><tbody>
+          <div class="scroll-x"><table class="data"><thead><tr><th>Permission</th>{roles.map((r) => <th>{r.replace(/_/g, ' ')}</th>)}<th><input name="new_role" placeholder="New role" style="min-width:7.5rem" aria-label="New role name" /></th></tr></thead><tbody>
             {ALL_PERMS.map(([p, label]) => (
               <tr><td>{label}<br /><small class="muted">{p}</small></td>{roles.map((r) => <td><input type="checkbox" name={`${r}__${p}`} value="1" checked={s.roles[r].includes(p)} aria-label={`${r}: ${label}`} /></td>)}<td><input type="checkbox" name={`__new__${p}`} value="1" aria-label={`New role: ${label}`} /></td></tr>
             ))}
