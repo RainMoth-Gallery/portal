@@ -407,6 +407,9 @@ for (const [path, perm, sub] of [
     if (c.req.method !== 'GET') return next();
     const gate = await pinGate(c, perm, path === '/banking' ? 'Cash for banking' : path === '/dropoff' ? 'Artist drop-off' : 'Fix a sale', sub, `/desk${path}/pin`);
     if (gate) return gate;
+    // The page closes itself when the PIN runs out, and Back must ask the server again.
+    c.set('pinPageMs', c.get('pinExpires') - Date.now());
+    c.header('Cache-Control', 'no-store');
     return next();
   };
   desk.use(path, gateMw);
@@ -554,8 +557,8 @@ desk.get('/fix-sale', async (c) => {
         <aside class="tablet-aside">
           <h2 style="font-weight:600">What went wrong?</h2>
           <div class="choices">
-            <label class="choice"><input type="radio" name="fix" value="voided" required data-say="The whole sale is cancelled." /><span>Cancel the whole sale (mistake)</span></label>
-            <label class="choice"><input type="radio" name="fix" value="refunded" required data-say="The sale is recorded as refunded." /><span>Customer returned it: refund</span></label>
+            <label class="choice"><input type="radio" name="fix" value="voided" required data-no-keep data-say="The whole sale is cancelled." /><span>Cancel the whole sale (mistake)</span></label>
+            <label class="choice"><input type="radio" name="fix" value="refunded" required data-no-keep data-say="The sale is recorded as refunded." /><span>Customer returned it: refund</span></label>
           </div>
           <label class="field">Reason (required)<textarea name="reason" required /></label>
           <p class="small">Cash sales: give the money back from the tin. Card sales: refund on the EFTPOS machine first.</p>

@@ -245,7 +245,7 @@ auth.get('/desk/setup', (c) =>
   render(c, 'Set up this tablet', (
     <div class="tablet-center"><div>
       <h1>Set up this tablet as the front desk tablet</h1>
-      <p class="muted">A committee member gets a 6-digit setup code from Committee › Volunteers › Set up a new tablet.</p>
+      <p class="muted">A committee member gets a 6-digit setup code from Committee › People › Tablets › Set up a new tablet.</p>
       <Flash msg={msg(c)} kind="warn" />
       <form method="post" class="stack">
         <label class="field">Setup code<input name="code" inputmode="numeric" maxlength={6} required autocomplete="off" /></label>

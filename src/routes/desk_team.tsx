@@ -437,7 +437,7 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     if (!person?.active) return c.redirect('/desk/who');
     if (!f.current) return changePinPage(c, person, f.slot ?? '');
     const check = await checkOwnPin(c, person, f.current);
-    if (check !== 'ok') return changePinPage(c, person, f.slot ?? '', check === 'locked' ? lockedMsg(person) : 'Your current PIN isn’t right.');
+    if (check !== 'ok') return changePinPage(c, person, f.slot ?? '', check.replace('That PIN', 'Your current PIN'));
     const bad = newPinProblem(f.pin, f.pin2);
     if (bad) return changePinPage(c, person, f.slot ?? '', bad);
     await savePin(c, person.id, f.pin!, 'person.pin_change');

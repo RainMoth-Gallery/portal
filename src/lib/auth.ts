@@ -56,6 +56,7 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('deskPerson', null);
   c.set('onShift', []);
   c.set('pinPerson', null);
+  c.set('pinExpires', 0);
 
   const sess = getCookie(c, SESSION_COOKIE);
   if (sess) {
@@ -111,6 +112,7 @@ export const loadContext: MiddlewareHandler<AppEnv> = async (c, next) => {
     const secret = sessionSecret(c.env);
     if (Number(exp) > Date.now() && timingSafeEqual(sig ?? '', await hmac(secret, `${pid}.${exp}.${c.get('device')!.id}`))) {
       c.set('pinPerson', await getPerson(db, Number(pid)));
+      c.set('pinExpires', Number(exp));
     }
   }
   await next();
