@@ -1,12 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 // @ts-ignore: Node built-in for tests only.
 import { createHash } from 'node:crypto';
-import { app } from '../src/index';
-import { testPortal, sent } from './portal';
-import { unusualCash } from '../src/lib/money';
+import { app } from '../../src/index';
+import { testPortal, sent } from '../support/portal';
+import { freezeDate } from '../support/clock';
+import { unusualCash } from '../../src/lib/money';
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2027-01-05T00:00:00Z')); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+freezeDate('2027-01-05T00:00:00Z');
 
 /** A registered desk tablet with Chris and Val on shift. */
 async function desk() {

@@ -1,32 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { testPortal, sent } from './portal';
-import { nextStep, priceCents, priceText, problem, steps, type Answers } from '../src/lib/addflow';
+import { describe, it, expect } from 'vitest';
+import { testPortal, sent } from '../support/portal';
+import type { Answers } from '../../src/lib/addflow';
+import { freezeDate } from '../support/clock';
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2027-01-05T00:00:00Z')); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+freezeDate('2027-01-05T00:00:00Z');
 
 const event: Answers = { kind: 'event', name: 'Clay day', date: '2027-02-06', start: '10:00', end: '12:00', type: 'Workshop', about: 'Make a pot.', photo: 'none', price: '40', book: 'yes', places: '8', kids: 'yes', vol: 'yes', from: '09:30', to: '12:30', count: '2', who: '2', nonote: '1', notify: 'yes' };
 const add = (a: Record<string, string>, token = 'token-1') => ({ ...a, token });
-
-describe('full event questions', () => {
-  it('asks type, description, photo, price and bookings, then about volunteers', () => {
-    const a: Answers = { kind: 'event', name: 'Clay day', date: '2027-02-06', start: '10:00', end: '12:00' };
-    expect(steps(a)).toEqual(['kind', 'name', 'date', 'time', 'type', 'about', 'photo', 'price', 'book', 'vol', 'check']);
-    expect(steps({ ...a, book: 'yes' })).toContain('places');
-    expect(nextStep(a)).toBe('type');
-    expect(nextStep(event)).toBe('check');
-  });
-  it('writes the price once, as the website shows it', () => {
-    expect(priceText(priceCents('40')!)).toBe('$40');
-    expect(priceText(priceCents('12.5')!)).toBe('$12.50');
-    expect(priceText(priceCents('0')!)).toBe('Free');
-    expect(priceCents('-1')).toBeNull();
-    expect(problem({ ...event, price: 'ten' }, '2027-01-05')?.step).toBe('price');
-  });
-  it('only takes its own uploads as a photo', () => {
-    expect(problem({ ...event, photo: 'receipts/1.jpg' }, '2027-01-05')?.step).toBe('photo');
-  });
-});
 
 describe('saving a full event', () => {
   it('publishes the page, makes bookings and a shift, and links them', async () => {

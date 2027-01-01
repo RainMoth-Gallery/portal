@@ -1,28 +1,10 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-// @ts-ignore: Node built-ins for tests only; the project is typed for Workers.
-import { readFileSync, readdirSync } from 'node:fs';
-// @ts-ignore
-import { DatabaseSync } from 'node:sqlite';
-import { runJobs } from '../src/lib/jobs';
-import type { Bindings } from '../src/env';
-import { DEFAULTS } from '../src/lib/defaults';
-
-// Just enough of D1 over Node's SQLite, built from the real migrations.
-function testDb() {
-  const sqlite = new DatabaseSync(':memory:');
-  for (const f of readdirSync('migrations').sort()) sqlite.exec(readFileSync(`migrations/${f}`, 'utf8'));
-  const statement = (sql: string, args: any[] = []) => ({
-    bind: (...a: any[]) => statement(sql, a),
-    all: async () => ({ results: sqlite.prepare(sql).all(...args) }),
-    first: async () => sqlite.prepare(sql).get(...args) ?? null,
-    run: async () => ({ meta: sqlite.prepare(sql).run(...args) }),
-  });
-  return { sqlite, db: { prepare: (sql: string) => statement(sql) } as unknown as D1Database };
-}
+import { describe, it, expect, vi } from 'vitest';
+import { runJobs } from '../../src/lib/jobs';
+import type { Bindings } from '../../src/env';
+import { DEFAULTS } from '../../src/lib/defaults';
+import { testDb } from '../support/db';
 
 describe('urgent "nobody on tomorrow" email', () => {
-  afterEach(() => vi.restoreAllMocks());
-
   // Wednesday 9 December 2026, 10am in Adelaide. Thursday has a 10–1 and a 1–4 shift.
   const at = new Date('2026-12-08T23:30:00Z');
 

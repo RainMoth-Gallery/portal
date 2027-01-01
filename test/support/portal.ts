@@ -2,39 +2,12 @@
 // a stand-in for GitHub, and someone signed in.
 import { vi } from 'vitest';
 // @ts-ignore: Node built-ins for tests only; the project is typed for Workers.
-import { readFileSync, readdirSync } from 'node:fs';
-// @ts-ignore
-import { DatabaseSync } from 'node:sqlite';
-// @ts-ignore
-import { createHash, generateKeyPairSync } from 'node:crypto';
-import { app } from '../src/index';
-import type { Bindings } from '../src/env';
+import { createHash } from 'node:crypto';
+import { app } from '../../src/index';
+import type { Bindings } from '../../src/env';
+import { testDb } from './db';
 import { fakeGithub } from './fake-github';
-
-const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
-
-function testDb() {
-  const sqlite = new DatabaseSync(':memory:');
-  for (const f of readdirSync('migrations').sort()) sqlite.exec(readFileSync(`migrations/${f}`, 'utf8'));
-  // D1 takes numbered parameters (?1, ?2); Node's SQLite wants one value per "?".
-  const prepared = (sql: string, args: any[]) => {
-    const used = [...sql.matchAll(/\?(\d+)/g)].map((m) => args[Number(m[1]) - 1]);
-    const query = sqlite.prepare(used.length ? sql.replace(/\?\d+/g, '?') : sql);
-    return { query, values: used.length ? used : args };
-  };
-  const statement = (sql: string, args: any[] = []) => ({
-    bind: (...a: any[]) => statement(sql, a),
-    all: async () => { const p = prepared(sql, args); return { results: p.query.all(...p.values) }; },
-    first: async () => { const p = prepared(sql, args); return p.query.get(...p.values) ?? null; },
-    run: async () => {
-      const p = prepared(sql, args);
-      const r = p.query.run(...p.values);
-      return { meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid) } };
-    },
-  });
-  const db = { prepare: (sql: string) => statement(sql), batch: async (list: { run(): Promise<unknown> }[]) => { for (const s of list) await s.run(); return []; } };
-  return { sqlite, db: db as unknown as D1Database };
-}
+import { privateKey } from './keys';
 
 function testBucket() {
   const files = new Map<string, Uint8Array>();
@@ -97,3 +70,7 @@ export const sent = (r: Response) => {
   const to = new URL(r.headers.get('location') ?? '', 'http://localhost');
   return { path: to.pathname, msg: to.searchParams.get('msg') ?? '' };
 };
+
+/** Leaves the committee able to look at the roster but not change it. */
+export const committeeCanOnlyLook = (t: Portal) => t.sqlite.exec(`INSERT INTO settings (key, value) VALUES ('roles', '{"committee":["committee.view"]}') ON CONFLICT(key) DO UPDATE SET value = excluded.value`);
+export type Portal = Awaited<ReturnType<typeof testPortal>>;

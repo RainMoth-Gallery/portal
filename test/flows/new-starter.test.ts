@@ -1,9 +1,7 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { testPortal, sent } from './portal';
-import { app } from '../src/index';
-import { createLoginToken } from '../src/lib/auth';
-
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+import { describe, it, expect } from 'vitest';
+import { testPortal, sent } from '../support/portal';
+import { app } from '../../src/index';
+import { createLoginToken } from '../../src/lib/auth';
 
 /** A volunteer the committee has not signed off yet, with one must-read guide. */
 async function newStarter() {
