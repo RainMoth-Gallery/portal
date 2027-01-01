@@ -12,7 +12,7 @@ import type { ExtraShift } from './defaults';
 import { sendEmail } from './email';
 import { readFile, WebsiteError } from './github';
 import { addDays, daysBetween, prettyDate, prettyTime, today } from './time';
-import { EMPTY_EVENT, EVENT_TYPES, readEvent, type EventData } from './website';
+import { EMPTY_EVENT, EVENT_TYPES, readEvent, webAddress, type EventData } from './website';
 import { publishChange, type Change } from '../routes/website';
 
 type C = Context<AppEnv>;
@@ -38,15 +38,18 @@ export async function createEventEntry(c: C, token: string, x: NewEvent): Promis
     .bind(token, x.title, x.date, x.start, x.end, x.type, me).run();
   if (!made.meta.changes) return null;
   const id = Number(made.meta.last_row_id);
-  const data: EventData = { ...EMPTY_EVENT, title: x.title, type: x.type, date: x.date, startTime: x.start, endTime: x.end, price: priceText(x.cents), summary: x.about };
-  const change = await db.prepare(`INSERT INTO website_changes (action, title, data, photo_key, created_by) VALUES ('add', ?, ?, ?, ?)`).bind(x.title, JSON.stringify(data), x.photoKey, me).run();
-  const changeId = Number(change.meta.last_row_id);
-  await db.prepare('UPDATE calendar_entries SET change_id = ? WHERE id = ?').bind(changeId, id).run();
+  let bookingLink = '';
   if (x.bookings) {
     const w = await db.prepare('INSERT INTO workshops (title, date, start_time, end_time, places, price_cents, children) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .bind(x.title, x.date, x.start, x.end, x.bookings.places, x.cents, x.bookings.children ? 1 : 0).run();
     await db.prepare('UPDATE calendar_entries SET workshop_id = ? WHERE id = ?').bind(Number(w.meta.last_row_id), id).run();
+    const url = `${c.env.BASE_URL}/workshops/${w.meta.last_row_id}`; // the website's "Book a place"
+    if (webAddress(url)) bookingLink = url; // not on a developer's localhost
   }
+  const data: EventData = { ...EMPTY_EVENT, title: x.title, type: x.type, date: x.date, startTime: x.start, endTime: x.end, price: priceText(x.cents), summary: x.about, bookingLink };
+  const change = await db.prepare(`INSERT INTO website_changes (action, title, data, photo_key, created_by) VALUES ('add', ?, ?, ?, ?)`).bind(x.title, JSON.stringify(data), x.photoKey, me).run();
+  const changeId = Number(change.meta.last_row_id);
+  await db.prepare('UPDATE calendar_entries SET change_id = ? WHERE id = ?').bind(changeId, id).run();
   let told = false;
   if (x.shift) {
     const r = await createOneOff(c, { ...x.shift, label: x.title, date: x.date, public: false });
@@ -63,7 +66,7 @@ export type Kind = 'event' | 'closure' | 'note' | 'shift' | 'workshop';
 export const KINDS: Kind[] = ['event', 'closure', 'note', 'shift', 'workshop'];
 
 type Row = { id: number; title: string; date: string; start: string; end: string; type: string; change_id: number | null; workshop_id: number | null; shift_id: number | null };
-export type Booking = { id: number; name: string; guardian: string | null; phone: string | null; email: string | null; paid: number; attended: number; photo_consent: number | null };
+export type Booking = { id: number; name: string; guardian: string | null; phone: string | null; email: string | null; paid: number; attended: number; photo_consent: number | null; signup: string | null; created_at: string };
 export type Workshop = { id: number; title: string; date: string; start_time: string | null; end_time: string | null; places: number | null; price_cents: number | null; children: number; cancelled_at: string | null; bookings: Booking[] };
 
 export type Entry = {

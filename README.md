@@ -20,6 +20,8 @@ public website (rainmoth.org, Astro + Pages CMS).
   - **Settings**: set-once things, in groups.
   - A search box finds people, member numbers and item numbers.
 - **Artists**: their own work, statements and payment details.
+- **The public**: workshop sign-up at `/workshops/<id>` (no sign-in, paid at the gallery), linked from
+  rainmoth.org's "Book a place". The confirmation email has a cancel link.
 - **Website feed**: rainmoth.org reads hours, closures and open calls; the application form posts here.
 
 Everything the committee might want to change — hours, shifts, closures, item numbers, checklists,
