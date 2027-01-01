@@ -18,8 +18,11 @@ export const shiftUrl = (date: string, slot: string, m?: string) => {
   return m ? withMsg(u, m) : u;
 };
 
-/** The calendar, on the month it was showing. */
-export const calendarUrl = (date: string, month?: string) => `/committee/roster?month=${/^\d{4}-\d{2}$/.test(month ?? '') ? month : date.slice(0, 7)}&day=${date}`;
+/** Everything coming up, as a list. */
+export const LIST = '/committee/roster?view=list';
+
+/** The calendar, on the month it was showing ('list' = the list). */
+export const calendarUrl = (date: string, month?: string) => month === 'list' ? `${LIST}&day=${date}` : `/committee/roster?month=${/^\d{4}-\d{2}$/.test(month ?? '') ? month : date.slice(0, 7)}&day=${date}`;
 
 /**
  * Where to go after a change. The page stays on the shift. The box goes back to the calendar,

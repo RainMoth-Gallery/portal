@@ -235,7 +235,7 @@ people.get('/:id{[0-9]+}', async (c) => {
                 {p.has_pin ? (
                   <form method="post" action={`/committee/volunteers/${id}/pin/clear`} class="row" style="align-items:center">
                     <span class="muted">Forgotten their tablet PIN?</span>
-                    <button class="btn btn-sm">Clear PIN</button>
+                    <button class="btn btn-sm btn-danger" data-confirm={`Clear ${p.name}'s tablet PIN?`} data-confirm-text="They choose a new one next time they pick their name on the tablet." data-confirm-yes="Yes, clear it">Clear PIN</button>
                   </form>
                 ) : null}
                 <div class="row">
@@ -352,7 +352,7 @@ people.get('/friends', async (c) => {
               <td>{x.first_name ?? ''}</td><td style="overflow-wrap:anywhere">{x.email}</td><td>{x.postcode ?? ''}</td>
               <td>{prettyStamp(x.created_at, tz)}{x.unsubscribed_at ? <><br /><small class="muted">Unsubscribed {prettyStamp(x.unsubscribed_at, tz)}</small></> : null}</td>
               <td><span title={`Agreed to: ${x.consent_text}`}>{SOURCE[x.source] ?? x.source ?? 'Gallery tablet'}</span></td>
-              <td>{manage(c) && !x.unsubscribed_at ? <form method="post" action={`/committee/people/friends/${x.id}/unsubscribe`}><button class="btn btn-sm">Unsubscribe</button></form> : null}</td>
+              <td>{manage(c) && !x.unsubscribed_at ? <form method="post" action={`/committee/people/friends/${x.id}/unsubscribe`}><button class="btn btn-sm btn-danger" data-confirm={`Unsubscribe ${x.email}?`} data-confirm-text="They stop getting Friends of the Rain Moth emails." data-confirm-yes="Yes, unsubscribe">Unsubscribe</button></form> : null}</td>
             </tr>
           ))}
         </tbody></table></div>

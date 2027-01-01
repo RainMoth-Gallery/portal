@@ -13,11 +13,14 @@ import { today, prettyDate, prettyTime } from '../lib/time';
 import { randomToken } from '../lib/crypto';
 import { readFile } from '../lib/github';
 import { EVENTS_DIR, EVENT_TYPES, cleanJpeg, readEvent } from '../lib/website';
+import { LIST, calendarUrl } from './roster_shift';
 import { canApprove as canPublish, canUse as canUseWebsite, MAX_PHOTO, PhotoShrink } from './website';
 
 type C = Context<AppEnv>;
-const DONE = '/committee/roster/coming-up';
-const gone = (c: C) => c.redirect(withMsg(DONE, 'That has already gone.'));
+const ROSTER = '/committee/roster';
+/** Back to the roster: the list if that is where they came from, or the calendar on that day. */
+const home = (date: string, from?: string) => calendarUrl(date, from === 'list' ? 'list' : undefined);
+const gone = (c: C) => c.redirect(withMsg(LIST, 'That has already gone.'));
 const path = (kind: Kind, id: number) => `/committee/entry/${kind}/${id}`;
 /** A full event's page can only be changed by someone who may publish to the website. */
 const canChange = (c: C, e: Entry) => canEditCalendar(c) && (!e.web || canPublish(c));
@@ -26,7 +29,7 @@ export const entries = new Hono<AppEnv>();
 entries.use('*', requireSignIn, requirePerm('committee.view'));
 
 const Shell = ({ title, back, children }: { title: string; back: [string, string]; children?: Child }) => (
-  <CommitteeShell active="Roster" tab="Coming up">
+  <CommitteeShell active="Roster" tab="Calendar">
     <div><a class="btn" href={back[0]}><span aria-hidden="true">‹</span> {back[1]}</a></div>
     <h1 style="overflow-wrap:anywhere">{title}</h1>
     {children}
@@ -38,9 +41,9 @@ const times = (a: string | null, b: string | null) => (a ? `${prettyTime(a)}${b 
 
 // ---------- Close today ----------
 entries.get('/close-today', (c) => {
-  if (!canEditCalendar(c)) return c.redirect(DONE);
+  if (!canEditCalendar(c)) return c.redirect(ROSTER);
   return render(c, 'Close today', (
-    <Shell title="Close today" back={[DONE, 'Coming up']}>
+    <Shell title="Close today" back={[ROSTER, 'Roster']}>
       <Flash msg={msg(c)} kind="warn" />
       <form method="post" class="stack">
         <label class="field">Reason<input name="reason" required maxlength={120} autocomplete="off" /></label>
@@ -50,11 +53,11 @@ entries.get('/close-today', (c) => {
   ));
 });
 entries.post('/close-today', async (c) => {
-  if (!canEditCalendar(c)) return c.redirect(DONE);
+  if (!canEditCalendar(c)) return c.redirect(ROSTER);
   const reason = ((await form(c)).reason ?? '').slice(0, 120);
   if (!reason) return c.redirect(withMsg('/committee/entry/close-today', 'Please type a reason.'));
   await closeToday(c, reason);
-  return c.redirect(withMsg(DONE, 'Closure added.'));
+  return c.redirect(withMsg(ROSTER, 'Closure added.'));
 });
 
 // ---------- A website event added with the Website pages ----------
@@ -62,11 +65,11 @@ entries.get('/web/:file', async (c) => {
   const file = c.req.param('file');
   if (!/^[\w.-]+\.md$/.test(file)) return gone(c);
   const text = await readFile(c.env, c.get('settings'), `${EVENTS_DIR}/${file}`).catch(() => undefined);
-  if (text === undefined) return c.redirect(withMsg(DONE, 'The website couldn’t be reached.'));
+  if (text === undefined) return c.redirect(withMsg(LIST, 'The website couldn’t be reached.'));
   const e = text ? readEvent(text) : null;
   if (!e) return gone(c);
   return render(c, e.title, (
-    <Shell title={e.title} back={[DONE, 'Coming up']}>
+    <Shell title={e.title} back={[home(e.date, c.req.query('from')), 'Roster']}>
       <div><Pill color="dark">Website event</Pill></div>
       <Facts rows={[['When', prettyDate(e.date, true)], ['Time', times(e.startTime, e.endTime)], ['Kind', e.type], ['Price', e.price], ['Description', <span style="white-space:pre-wrap;overflow-wrap:anywhere">{e.summary}</span>]]} />
       {canUseWebsite(c) ? (
@@ -90,7 +93,7 @@ entries.get('/workshop/:id/bookings', async (c) => {
   const edit = can(c, 'committee.edit');
   const here = w.bookings.filter((b) => b.attended).length;
   return render(c, 'Bookings', (
-    <Shell title={w.title} back={w.cancelled_at ? [DONE, 'Coming up'] : [entry ? path('event', entry) : path('workshop', w.id), 'Back']}>
+    <Shell title={w.title} back={w.cancelled_at ? [home(w.date), 'Roster'] : [entry ? path('event', entry) : path('workshop', w.id), 'Back']}>
       <Flash msg={msg(c)} />
       <p>{prettyDate(w.date, true)} {times(w.start_time, w.end_time)}</p>
       <div class="row">
@@ -165,20 +168,20 @@ async function find(c: C): Promise<Entry | Response> {
 
 /** "Try again" for an event that didn't reach the website, or didn't come off it. */
 entries.post('/event/:id/publish', async (c) => {
-  if (!canPublish(c)) return c.redirect(DONE);
+  if (!canPublish(c)) return c.redirect(LIST);
   const id = Number(c.req.param('id'));
   const row = await c.env.DB.prepare('SELECT title, change_id FROM calendar_entries WHERE id = ?').bind(id).first<{ title: string; change_id: number }>();
   const change = row ? await getChange(c.env.DB, row.change_id) : null;
-  if (!row || !change || change.status === 'published') return c.redirect(DONE);
+  if (!row || !change || change.status === 'published') return c.redirect(LIST);
   const removing = change.action === 'remove';
   const error = await sendPending(c, change);
-  if (error) return c.redirect(withMsg(DONE, `${removing ? 'Still' : 'Not'} on the website${removing ? '' : ' yet'}. ${error}`));
+  if (error) return c.redirect(withMsg(LIST, `${removing ? 'Still' : 'Not'} on the website${removing ? '' : ' yet'}. ${error}`));
   if (removing) await c.env.DB.prepare('DELETE FROM calendar_entries WHERE id = ?').bind(id).run();
-  return c.redirect(withMsg(DONE, removing ? `${row.title} is off the website.` : `${row.title} is on the website.`));
+  return c.redirect(withMsg(LIST, removing ? `${row.title} is off the website.` : `${row.title} is on the website.`));
 });
 
 const LABEL: Record<Kind, [string, 'dark' | 'red' | 'mustard' | 'olive' | 'grey']> = {
-  event: ['Event', 'dark'], closure: ['Closed', 'red'], workshop: ['Workshop', 'mustard'], shift: ['Extra shift', 'olive'], note: ['What’s on', 'grey'],
+  event: ['Event', 'dark'], closure: ['Closed', 'red'], workshop: ['Workshop', 'mustard'], shift: ['Extra shift', 'olive'], note: ['Note', 'grey'],
 };
 
 entries.get('/:kind/:id', async (c) => {
@@ -212,7 +215,7 @@ entries.get('/:kind/:id', async (c) => {
   ].filter(Boolean).join(' ');
   const image = data?.image ? (data.image.startsWith('/') ? c.get('settings').gallery.website + data.image : data.image) : null;
   return render(c, e.title, (
-    <Shell title={e.title} back={[DONE, 'Coming up']}>
+    <Shell title={e.title} back={[home(e.date, c.req.query('from')), 'Roster']}>
       <Flash msg={msg(c)} />
       <div><Pill color={LABEL[e.kind][1]}>{LABEL[e.kind][0]}</Pill></div>
       {web?.state === 'pending' ? <div class="notice notice-warn">Not on the website yet</div> : null}
@@ -221,13 +224,13 @@ entries.get('/:kind/:id', async (c) => {
       {image ? <img src={image} alt="" style="max-width:100%;max-height:240px;object-fit:contain;align-self:flex-start;border-radius:12px" /> : null}
       <Facts rows={rows} />
       <div class="stack" style="max-width:420px">
-        {(web?.state === 'pending' || leaving) && canPublish(c) ? <form method="post" action={`/committee/entry/event/${e.id}/publish`}><button class="btn btn-primary btn-big btn-block">{leaving ? 'Take off website' : 'Put on website'}</button></form> : null}
+        {(web?.state === 'pending' || leaving) && canPublish(c) ? <form method="post" action={`/committee/entry/event/${e.id}/publish`}><button class="btn btn-primary btn-big btn-block" data-confirm={leaving ? `Take ${e.title} off the website?` : `Put ${e.title} on the website?`} data-confirm-text={leaving ? 'Visitors will no longer see it.' : 'Anyone can see it.'} data-confirm-yes={leaving ? 'Yes, take it off' : 'Yes, put it on'}>{leaving ? 'Take off website' : 'Put on website'}</button></form> : null}
         {w ? <a class="btn btn-big" href={bookingsPath(w.id)}>Bookings</a> : null}
         {x && canEditCalendar(c) && !leaving ? <a class="btn btn-big" href={`/committee/roster/shift?date=${x.date}&slot=x${x.id}`}>People on the shift</a> : null}
         {canChange(c, e) && !leaving ? (
           <>
             <a class="btn btn-big" href={`${path(e.kind, e.id)}/change`}>Change</a>
-            <form method="post" action={`${path(e.kind, e.id)}/remove`}><button class="btn btn-big btn-block btn-danger" data-confirm={`Remove ${e.title}?`} data-confirm-text={losing} data-confirm-yes="Yes, remove it">Remove</button></form>
+            <form method="post" action={`${path(e.kind, e.id)}/remove`}>{c.req.query('from') === 'list' ? <input type="hidden" name="from" value="list" /> : null}<button class="btn btn-big btn-block btn-danger" data-confirm={`Remove ${e.title}?`} data-confirm-text={losing} data-confirm-yes="Yes, remove it">Remove</button></form>
           </>
         ) : null}
       </div>
@@ -416,7 +419,8 @@ entries.post('/:kind/:id/remove', async (c) => {
   const e = await find(c);
   if (e instanceof Response) return e;
   if (!canChange(c, e)) return c.redirect(path(e.kind, e.id));
+  const { from } = await form(c);
   const { message, bookings } = await removeEntry(c, e);
   // People who booked still need to be rung or refunded: their details are on the bookings page.
-  return c.redirect(withMsg(bookings ? bookingsPath(bookings) : DONE, message));
+  return c.redirect(withMsg(bookings ? bookingsPath(bookings) : home(e.date, from), message));
 });

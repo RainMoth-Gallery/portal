@@ -42,8 +42,10 @@ export const AreaSwitch: FC<{ current: Area }> = ({ current }) => {
 /**
  * "Are you sure?" for committee buttons. Put data-confirm (the question) on the submit button, with
  * data-confirm-text (what will happen) and data-confirm-yes (the yes button). Nothing is sent until yes.
+ * Fields marked data-say are read back in the box: a ticked choice says its data-say, other fields say
+ * data-say followed by what is in them ("$" shows the amount as money).
  */
-const CONFIRM_SCRIPT = `<script>(function(){document.addEventListener('submit',function(e){var b=e.submitter,f=e.target;if(!b||!b.dataset.confirm||!window.HTMLDialogElement)return;if(f.dataset.sure){delete f.dataset.sure;return}e.preventDefault();var d=document.createElement('dialog');d.className='confirm';d.setAttribute('aria-labelledby','confirm-title');var h=document.createElement('h2');h.id='confirm-title';h.textContent=b.dataset.confirm;d.appendChild(h);if(b.dataset.confirmText){var p=document.createElement('p');p.textContent=b.dataset.confirmText;d.appendChild(p)}var r=document.createElement('div');r.className='stack';var y=document.createElement('button'),n=document.createElement('button');y.type=n.type='button';y.className='btn btn-big '+(b.classList.contains('btn-danger')?'btn-danger-solid':'btn-primary');y.textContent=b.dataset.confirmYes||'Yes';n.className='btn btn-big';n.textContent='No, go back';y.onclick=function(){y.disabled=true;d.close();f.dataset.sure='1';f.requestSubmit(b)};n.onclick=function(){d.close()};d.onclose=function(){d.remove()};r.appendChild(y);r.appendChild(n);d.appendChild(r);document.body.appendChild(d);d.showModal();n.focus()})})();</script>`;
+const CONFIRM_SCRIPT = `<script>(function(){document.addEventListener('submit',function(e){var b=e.submitter,f=e.target;if(!b||!b.dataset.confirm||!window.HTMLDialogElement)return;if(f.dataset.sure){delete f.dataset.sure;return}e.preventDefault();var d=document.createElement('dialog');d.className='confirm';d.setAttribute('aria-labelledby','confirm-title');var h=document.createElement('h2');h.id='confirm-title';h.textContent=b.dataset.confirm;d.appendChild(h);var t=[].map.call(f.querySelectorAll('[data-say]'),function(i){var s=i.dataset.say;if(i.type==='radio')return i.checked?s:'';if(i.tagName==='SELECT')return s+i.options[i.selectedIndex].text;var v=i.value.replace(/[$, ]/g,'');if(s==='$')return v&&!isNaN(v)?'$'+Number(v).toFixed(2):i.value;return s+i.value});t.push(b.dataset.confirmText);t.filter(Boolean).forEach(function(x){var p=document.createElement('p');p.textContent=x;d.appendChild(p)});var r=document.createElement('div');r.className='stack';var y=document.createElement('button'),n=document.createElement('button');y.type=n.type='button';y.className='btn btn-big '+(b.classList.contains('btn-danger')?'btn-danger-solid':'btn-primary');y.textContent=b.dataset.confirmYes||'Yes';n.className='btn btn-big';n.textContent='No, go back';y.onclick=function(){y.disabled=true;d.close();f.dataset.sure='1';f.requestSubmit(b)};n.onclick=function(){d.close()};d.onclose=function(){d.remove()};r.appendChild(y);r.appendChild(n);d.appendChild(r);document.body.appendChild(d);d.showModal();n.focus()})})();</script>`;
 
 export const Layout: FC<{ title: string; access?: AccessInfo | null; children?: Child }> = ({ title, access, children }) => (
   <>
@@ -157,7 +159,7 @@ const COMMITTEE_NAV: [CommitteeSection, string][] = [
 ];
 /** Tabs under each menu item. */
 const COMMITTEE_TABS: Partial<Record<CommitteeSection, [string, string][]>> = {
-  Roster: [['Calendar', '/committee/roster'], ['Coming up', '/committee/roster/coming-up'], ['Website', '/website']],
+  Roster: [['Calendar', '/committee/roster'], ['Website', '/website']],
   People: [['Everyone', '/committee/people'], ['Members', '/committee/members'], ['Friends of the Rain Moth', '/committee/people/friends'], ['Phone list', '/committee/people/phone-list'], ['Tablets', '/committee/people/tablets']],
   'Artists and stock': [['Stock', '/committee/stock'], ['Applications', '/committee/applications'], ['Shop items', '/committee/settings/shop']],
   Records: [['Maintenance and incidents', '/committee/records'], ['Reports', '/committee/reports'], ['Registers', '/committee/registers'], ['Register of members', '/committee/members/register'], ['Change history', '/committee/settings/history']],
@@ -239,10 +241,10 @@ export const Choices: FC<{ name: string; options: string[]; cols: number; select
   </div>
 );
 
-export const MoneyInput: FC<{ name: string; label: string; value?: string; hint?: string; required?: boolean }> = ({ name, label, value, hint, required }) => (
+export const MoneyInput: FC<{ name: string; label: string; value?: string; hint?: string; required?: boolean; say?: string }> = ({ name, label, value, hint, required, say }) => (
   <label class="field">
     {label}
-    <span class="money"><span>$</span><input name={name} inputmode="decimal" value={value} autocomplete="off" required={required} /></span>
+    <span class="money"><span>$</span><input name={name} inputmode="decimal" value={value} autocomplete="off" required={required} data-say={say} /></span>
     {hint ? <span class="hint">{hint}</span> : null}
   </label>
 );
@@ -263,14 +265,15 @@ export const Done: FC<{ title: string; text: string; children?: Child }> = ({ ti
  * a live camera view opens in the page (front camera first, because the desk tablet is mounted on a stand).
  * "Choose a saved photo" picks an existing picture. A preview shows what will be saved.
  */
-export const PhotoInput: FC<{ name: string; label: string; required?: boolean }> = ({ name, label, required }) => {
+export const PhotoInput: FC<{ name: string; label: string; required?: boolean; kept?: boolean }> = ({ name, label, required, kept }) => {
   const id = `photo-${name}`;
   return (
     <div class="photo-input stack" data-photo>
       <span class="field-label" id={`${id}-label`}>{label}</span>
-      <input type="file" id={id} name={name} accept="image/*" capture="user" required={required} class="visually-hidden" aria-labelledby={`${id}-label`} />
+      <input type="file" id={id} name={name} accept="image/*" capture="user" required={required && !kept} class="visually-hidden" aria-labelledby={`${id}-label`} />
+      {kept ? <div class="notice notice-ok photo-kept">Photo added ✓</div> : null}
       <div class="photo-buttons row">
-        <button type="button" class="btn btn-primary btn-big" data-act="camera"><span aria-hidden="true">📷︎</span> Take a photo</button>
+        <button type="button" class={kept ? 'btn btn-big' : 'btn btn-primary btn-big'} data-act="camera"><span aria-hidden="true">📷︎</span> Take a photo</button>
         <label for={id} class="btn btn-big">Choose a saved photo</label>
       </div>
       <div class="photo-camera stack" hidden>
@@ -299,7 +302,7 @@ document.querySelectorAll('[data-photo]').forEach(function(w){
       prev=w.querySelector('.photo-preview'),img=prev.querySelector('img'),btns=w.querySelector('.photo-buttons'),err=w.querySelector('.photo-error'),stream=null,cams=[],current=null;
   function stop(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
   function close(){stop();cam.hidden=true}
-  function show(file){if(!file){prev.hidden=true;btns.hidden=false;return}img.src=URL.createObjectURL(file);prev.hidden=false;btns.hidden=true;err.hidden=true}
+  function show(file){if(!file){prev.hidden=true;btns.hidden=false;return}img.src=URL.createObjectURL(file);prev.hidden=false;btns.hidden=true;err.hidden=true;var k=w.querySelector('.photo-kept');if(k)k.hidden=true}
   function fail(m){err.textContent=m;err.hidden=false}
   function open(deviceId){
     stop();

@@ -79,7 +79,7 @@ describe('removing a full event', () => {
     expect(t.rows('SELECT cancelled_at FROM workshops')[0].cancelled_at).toBeTruthy();
     expect(t.github.files).toEqual({});
     expect(t.emails.map((e) => e.to).sort()).toEqual(['bea@example.org', 'val@example.org']);
-    const list = await (await t.committee.get('/committee/roster/coming-up')).text();
+    const list = await (await t.committee.get('/committee/roster?view=list')).text();
     expect(list).not.toContain('Clay day</b>');
     expect((await t.committee.get(r.path)).status).toBe(200);
   });
@@ -97,9 +97,9 @@ describe('removing a full event', () => {
     expect(sent(await t.committee.post(`${t.here}/remove`)).msg).toContain('Still on the website');
     expect(t.rows('SELECT * FROM extra_shifts')).toEqual([]);
     t.github.down = false;
-    let list = await (await t.committee.get('/committee/roster/coming-up')).text();
+    let list = await (await t.committee.get('/committee/roster?view=list')).text();
     expect(list).toContain('Take off website');
-    expect(list.match(/Clay day<\/b>/g)).toHaveLength(1);
+    expect(list.match(/class="list-title">Clay day</g)).toHaveLength(1);
     expect(sent(await t.committee.post(`${t.here}/publish`)).msg).toBe('Clay day is off the website.');
     expect(t.github.files).toEqual({});
     expect(t.rows('SELECT * FROM calendar_entries')).toEqual([]);
@@ -189,7 +189,7 @@ describe('things added before entries existed', () => {
 
   it('keeps the old tab addresses working and leaves website editors their pages', async () => {
     const t = await old();
-    for (const p of ['closures', 'one-off', 'whats-on']) expect(sent(await t.committee.get(`/committee/roster/${p}`)).path).toBe('/committee/roster/coming-up');
+    for (const p of ['coming-up', 'closures', 'one-off', 'whats-on']) expect((await t.committee.get(`/committee/roster/${p}`)).headers.get('location')).toBe('/committee/roster?view=list');
     expect((await t.as(4).get('/website')).status).toBe(200);
   });
 });

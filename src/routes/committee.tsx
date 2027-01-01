@@ -5,12 +5,12 @@ import { render, form, msg, withMsg } from '../lib/page';
 import { CommitteeShell, AddForm, Flash, Pill } from '../views/ui';
 import { requireSignIn, requirePerm, can, endAllSessions, createLoginToken, canEditRoles, canManagePerson, canRestorePerson, EVERYDAY_ROLES } from '../lib/auth';
 import { RosterMonth } from './roster_month';
-import { ShiftBody, afterShift, calendarUrl, shiftUrl, type OnShift } from './roster_shift';
+import { RosterList } from './roster_list';
+import { LIST, ShiftBody, afterShift, calendarUrl, shiftUrl, type OnShift } from './roster_shift';
 import { buildRoster, materialiseRegulars, expectedOn, lastSignupDay, shiftsForDate, insertSignupIfRoom, removeSignup, closureFor, whatsOnBetween } from '../lib/roster';
 import { shiftMax, type Settings } from '../lib/defaults';
 import { today, addDays, startOfWeek, prettyDate, prettyStamp, prettyTime, dayName, monthName, weekday } from '../lib/time';
 import { money, toCents, artistShare } from '../lib/money';
-import { entryUrl, loadComingUp } from '../lib/comingup';
 import { canEditCalendar as edit, shiftText, tellPerson, activeVolunteers } from '../lib/calendar';
 import { tinBalance } from '../lib/cash';
 import { audit } from '../lib/audit';
@@ -209,7 +209,7 @@ committee.get('/roster', async (c) => {
           ))}
         </section>
       ) : null}
-      <RosterMonth c={c} />
+      {c.req.query('view') === 'list' ? <RosterList c={c} /> : <RosterMonth c={c} />}
     </CommitteeShell>
   ));
 });
@@ -361,54 +361,8 @@ async function removeSignupRegularSkip(db: D1Database, row: OnShift) {
   if (reg) await db.prepare('INSERT OR IGNORE INTO regular_skips (regular_id, date) VALUES (?, ?)').bind(reg.id, row.date).run();
 }
 
-// ---------- Coming up: closures, notes, one-off shifts, workshops and website events in one list ----------
-const COMING_UP = {
-  entry: { label: 'Event', color: 'dark' },
-  closure: { label: 'Closed', color: 'red' },
-  workshop: { label: 'Workshop', color: 'mustard' },
-  shift: { label: 'Extra shift', color: 'olive' },
-  note: { label: "What's on", color: 'grey' },
-  event: { label: 'Website event', color: 'dark' },
-} as const;
-
-committee.get('/roster/coming-up', async (c) => {
-  const s = c.get('settings');
-  const now = today(s.gallery.timezone);
-  const { items, websiteRead } = await loadComingUp(c.env, s, now);
-  return render(c, 'Coming up', (
-    <CommitteeShell active="Roster" tab="Coming up">
-      <h1>Coming up</h1>
-      <Flash msg={msg(c)} />
-      {edit(c) ? (
-        <div class="row">
-          <a class="btn btn-primary btn-big" href="/committee/add">Add to calendar</a>
-          <a class="btn btn-big btn-danger" href="/committee/entry/close-today">Close today</a>
-        </div>
-      ) : null}
-      {websiteRead ? null : <div class="notice notice-warn">Website events are missing.</div>}
-      <div class="stack">
-        {items.length === 0 ? <p class="muted">Nothing coming up.</p> : items.map((x) => (
-          <div class="card stack" style="gap:6px">
-            <div><Pill color={COMING_UP[x.kind].color}>{COMING_UP[x.kind].label}</Pill></div>
-            <b style="overflow-wrap:anywhere">{x.title}</b>
-            <span>{prettyDate(x.from, true)}{x.to !== x.from ? ` – ${prettyDate(x.to, true)}` : ''}</span>
-            {x.detail ? <small class="muted">{x.detail}</small> : null}
-            {x.entry?.web === 'pending' || x.entry?.web === 'leaving' ? (
-              <>
-                <div class="notice notice-warn">{x.entry.web === 'pending' ? 'Not on the website yet' : 'Still on the website'}</div>
-                {canPublish(c) ? <form method="post" action={`/committee/entry/event/${x.id}/publish`} class="stack"><button class="btn">{x.entry.web === 'pending' ? 'Put on website' : 'Take off website'}</button></form> : null}
-              </>
-            ) : null}
-            <a class="btn" href={entryUrl(x)} aria-label={`Open ${x.title}`}>Open</a>
-          </div>
-        ))}
-      </div>
-    </CommitteeShell>
-  ));
-});
-
-// The old Closures, One-off shifts and What's on tabs are all in Coming up now.
-for (const old of ['/roster/closures', '/roster/one-off', '/roster/whats-on']) committee.get(old, (c) => c.redirect('/committee/roster/coming-up'));
+// The old Coming up page, and the tabs before it, are the roster's List view now.
+for (const old of ['/roster/coming-up', '/roster/closures', '/roster/one-off', '/roster/whats-on']) committee.get(old, (c) => c.redirect(msg(c) ? withMsg(LIST, msg(c)!) : LIST));
 
 // ---------- Money ----------
 committee.get('/money', async (c) => {
@@ -605,7 +559,7 @@ committee.get('/stock', async (c) => {
         {manage && items.length ? (
           <div class="row">
             <button class="btn btn-primary" name="action" value="save">Save changes</button>
-            <button class="btn" name="action" value="return">Return picked pieces to the artist</button>
+            <button class="btn" name="action" value="return" data-confirm="Return the ticked pieces to the artist?" data-confirm-text="They can no longer be sold, and wait on the tablet for the artist to sign for." data-confirm-yes="Yes, return them">Return picked pieces to the artist</button>
           </div>
         ) : null}
         <p class="small muted">Prices and commission can only be changed while a piece is in the gallery. Returned pieces appear on the tablet under Collections for the artist to sign for.</p>

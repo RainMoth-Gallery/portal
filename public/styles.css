@@ -343,3 +343,9 @@ dialog.shift-box::backdrop { background: rgba(0,0,0,.25); }
 .shift-body form h2 { font-size: 1.35rem; font-weight: 600; }
 .pick-list { display: flex; flex-direction: column; } .shift-box .pick-list { max-height: 19rem; overflow-y: auto; border: 1.5px solid var(--line-strong); border-radius: var(--radius); padding: 0 14px; }
 .shift-body h2:focus { outline: none; box-shadow: none; }
+.view-switch { display: flex; border: 1.5px solid var(--ink); border-radius: 999px; overflow: hidden; }
+.view-switch a { display: inline-flex; align-items: center; min-height: 48px; padding: 0 18px; color: var(--ink); font-size: 1rem; font-weight: 500; text-decoration: none; } .view-switch a[aria-current] { background: var(--ink); color: #fff; }
+.view-switch a:focus-visible { outline-offset: -5px; box-shadow: none; }
+.list-when { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; } .list-title { font-size: 1.1rem; overflow-wrap: anywhere; } .list-waiting { color: var(--red); font-weight: 600; }
+/* The older shared parts have fixed sizes; on the roster they follow the reader's text size too. */
+.cal-bar .btn, .roster-month .todo .btn, .roster-month .pill, .roster-month .todo small, .list-when { font-size: 1rem; } .roster-month .todo-group h2 { font-size: 1.3rem; } .roster-month .notice { font-size: 1.05rem; }

@@ -347,7 +347,7 @@ export async function removeEntry(c: C, e: Entry): Promise<{ message: string; bo
       } else error = await sendPending(c, await lineUp(c, e.row, web.change, 'remove', web.data, null));
     }
     if (error) {
-      // Kept so Coming up can offer to try again.
+      // Kept so the roster's list can offer to try again.
       await db.prepare('UPDATE calendar_entries SET workshop_id = NULL, shift_id = NULL WHERE id = ?').bind(e.row.id).run();
       out.push(`Still on the website. ${error}`);
     } else await db.prepare('DELETE FROM calendar_entries WHERE id = ?').bind(e.row.id).run();

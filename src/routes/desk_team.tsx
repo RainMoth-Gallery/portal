@@ -218,12 +218,12 @@ const NameButtons = ({ people, name, selected, multi = false }: { people: Person
 );
 
 /** Optional cash tin count used by Leave and Hand over. */
-const OptionalCount = ({ expected }: { expected: number }) => (
-  <details class="card stack">
+const OptionalCount = ({ expected, value }: { expected: number; value?: string }) => (
+  <details class="card stack" open={!!value}>
     <summary style="min-height:44px;display:flex;align-items:center;font-weight:500">Count the cash tin before I go (optional)</summary>
     <div class="stack" style="margin-top:10px">
       <p class="small">It should have about <b>{money(expected)}</b>. Your count is recorded under your name, so you're clear of anything that happens after you leave.</p>
-      <MoneyInput name="cash" label="Cash I counted" />
+      <MoneyInput name="cash" label="Cash I counted" value={value} />
     </div>
   </details>
 );
@@ -611,11 +611,9 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     return render(c, 'Thank you', <TabletShell title="Leave the shift"><Done title={`Thanks, ${first(person)}!`} text={result || 'Your finish time is recorded.'}><a class="btn btn-primary btn-big" href="/desk">Desk home</a></Done></TabletShell>);
   });
 
-  // Hand over (shift change)
-  desk.get('/end/handover', async (c) => {
+  // Hand over (shift change). After a mistake the page comes back with everything still filled in.
+  const handoverPage = async (c: C, person: Person, typed: Record<string, string>, error: string | null) => {
     const team = c.get('onShift');
-    const person = team.find((x) => x.id === Number(c.req.query('p')));
-    if (!person) return c.redirect('/desk/end');
     const others = team.filter((x) => x.id !== person.id);
     const onIds = new Set(team.map((x) => x.id));
     const all = (await c.env.DB.prepare('SELECT id, name FROM people WHERE active = 1 ORDER BY name').all<{ id: number; name: string }>()).results ?? [];
@@ -624,18 +622,24 @@ export function teamRoutes(desk: Hono<AppEnv>) {
       <TabletShell title="Hand over" right={teamLabel(c)}>
         <div class="tablet-center"><form method="post" class="stack" style="width:min(680px,100%)">
           <h1>Handing over, {first(person)}</h1>
+          <Flash msg={error} kind="warn" />
           <fieldset style="border:0;padding:0;margin:0" class="stack"><legend style="font-weight:500">Who's taking over?</legend>
-            {others.length ? <NameButtons people={others} name="to" selected={others.length === 1 ? others[0].id : null} /> : null}
-            <label class="field">{others.length ? 'Or someone just arriving' : 'Someone arriving'}<select name="arriving"><option value="">{others.length ? 'Nobody else' : 'Choose their name'}</option>{all.filter((p) => !onIds.has(p.id)).map((p) => <option value={p.id}>{p.name}</option>)}</select></label>
+            {others.length ? <NameButtons people={others} name="to" selected={Number(typed.to) || (others.length === 1 ? others[0].id : null)} /> : null}
+            <label class="field">{others.length ? 'Or someone just arriving' : 'Someone arriving'}<select name="arriving"><option value="">{others.length ? 'Nobody else' : 'Choose their name'}</option>{all.filter((p) => !onIds.has(p.id)).map((p) => <option value={p.id} selected={String(p.id) === typed.arriving}>{p.name}</option>)}</select></label>
           </fieldset>
-          <OptionalCount expected={expected} />
-          <label class="field">Note for {others.length === 1 ? first(others[0]) : 'them'} (optional)<textarea name="note" rows={3} placeholder="e.g. Artist collecting a painting at 2pm" /></label>
-          <label class="field">Anything the committee needs to know? (optional, emailed)<input name="committee_note" /></label>
+          <OptionalCount expected={expected} value={typed.cash} />
+          <label class="field">Note for {others.length === 1 ? first(others[0]) : 'them'} (optional)<textarea name="note" rows={3} placeholder="e.g. Artist collecting a painting at 2pm">{typed.note ?? ''}</textarea></label>
+          <label class="field">Anything the committee needs to know? (optional, emailed)<input name="committee_note" value={typed.committee_note ?? ''} /></label>
           <button class="btn btn-primary btn-big">Hand over</button>
           <a class="btn-link center" href={`/desk/end?p=${person.id}`}>Back</a>
         </form></div>
       </TabletShell>
-    ));
+    ), error ? 400 : 200);
+  };
+
+  desk.get('/end/handover', async (c) => {
+    const person = c.get('onShift').find((x) => x.id === Number(c.req.query('p')));
+    return person ? handoverPage(c, person, {}, msg(c)) : c.redirect('/desk/end');
   });
 
   desk.post('/end/handover', async (c) => {
@@ -645,9 +649,8 @@ export function teamRoutes(desk: Hono<AppEnv>) {
     const person = team.find((x) => x.id === Number(c.req.query('p')));
     if (!person) return c.redirect('/desk/end');
     let toId = Number(f.arriving) || Number(f.to) || 0;
-    if (!toId || toId === person.id) return c.redirect(withMsg(`/desk/end/handover?p=${person.id}`, 'Choose who is taking over.'));
-    const to = await getPerson(c.env.DB, toId);
-    if (!to?.active) return c.redirect(`/desk/end/handover?p=${person.id}`);
+    const to = toId && toId !== person.id ? await getPerson(c.env.DB, toId) : null;
+    if (!to?.active) return handoverPage(c, person, f, 'Choose who is taking over.');
     if (!(await openLogFor(c, to.id))) await newLog(c, to.id, 'handover');
     const counted = toCents(f.cash);
     let result = '';

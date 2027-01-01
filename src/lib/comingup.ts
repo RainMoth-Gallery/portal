@@ -16,6 +16,8 @@ export type ComingUp = {
   detail: string;
   /** Set on an entry: the pieces it has. */
   entry?: { workshopId: number | null; shiftId: number | null; web: WebState };
+  /** Set when its volunteer shift still needs someone. */
+  needs?: { date: string; slot: string };
   /** Set on a website event: its file name. */
   file?: string;
 };
@@ -55,6 +57,7 @@ const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');
 /** Everything from today on, soonest first. Anything already under way is included. */
 export function comingUp(rows: ComingUpRows, now: string): ComingUp[] {
   const closed = (date: string) => rows.closures.some((c) => date >= c.date_from && date <= c.date_to);
+  const needs = (x?: ComingUpRows['shifts'][number]) => (x && x.people < x.volunteers && !closed(x.date) ? { needs: { date: x.date, slot: `x${x.id}` } } : {});
   const used = { workshops: new Set<number>(), shifts: new Set<number>(), files: new Set<string>() };
   const entries: ComingUp[] = [];
   for (const e of rows.entries ?? []) {
@@ -81,6 +84,7 @@ export function comingUp(rows: ComingUpRows, now: string): ComingUp[] {
         web === 'leaving' ? 'being removed' : '',
         x && closed(x.date) ? 'not on the roster: gallery closed' : '',
       ),
+      ...needs(x),
       entry: { workshopId: w?.id ?? null, shiftId: x?.id ?? null, web },
     });
   }
@@ -89,7 +93,7 @@ export function comingUp(rows: ComingUpRows, now: string): ComingUp[] {
     ...rows.closures.map((c): ComingUp => ({ kind: 'closure', id: c.id, from: c.date_from, to: c.date_to, start: null, title: c.reason, detail: c.show_banner ? 'Banner on website' : '' })),
     ...rows.notes.map((n): ComingUp => ({ kind: 'note', id: n.id, from: n.date_from, to: n.date_to, start: null, title: n.text, detail: '' })),
     ...rows.shifts.filter((x) => !used.shifts.has(x.id)).map((x): ComingUp => ({
-      kind: 'shift', id: x.id, from: x.date, to: x.date, start: x.start, title: x.label,
+      kind: 'shift', id: x.id, from: x.date, to: x.date, start: x.start, title: x.label, ...needs(x),
       detail: join(times(x.start, x.end), `${x.people} of ${x.volunteers} volunteers`, x.public ? 'on the website' : '', closed(x.date) ? 'not on the roster: gallery closed' : ''),
     })),
     ...rows.workshops.filter((w) => !used.workshops.has(w.id)).map((w): ComingUp => ({

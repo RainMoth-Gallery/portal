@@ -173,7 +173,7 @@ settingsRoutes.get('/:section', async (c) => {
         </Shell>
       ));
     case 'closures':
-      return c.redirect('/committee/roster/coming-up');
+      return c.redirect('/committee/roster?view=list');
     case 'roster':
       return render(c, 'Settings', (
         <Shell c={c} section={section} title="Roster rules">
@@ -486,7 +486,7 @@ settingsRoutes.get('/:section', async (c) => {
             <dl class="facts" style="margin-top:12px">{shown.hours.map((h) => <><dt>{h.day}</dt><dd>{h.closed ? 'Closed' : `${prettyTime(h.open)} to ${prettyTime(h.close)}`}</dd></>)}</dl>
             {shown.closures.map((x) => <p>{x.message}</p>)}
             {shown.extraOpenings.map((x) => <p>Also open: {prettyDate(x.date, true)}, {prettyTime(x.from)} to {prettyTime(x.to)} ({x.name})</p>)}
-            <p style="margin-top:8px"><a href="/committee/settings/hours">Change opening hours</a> · <a href="/committee/roster/coming-up">Closures</a></p>
+            <p style="margin-top:8px"><a href="/committee/settings/hours">Change opening hours</a> · <a href="/committee/roster?view=list">Closures</a></p>
           </details>
           <F label="Show the “closed” banner this many days before" name="banner_days" type="number" min="0" max="30" value={w.banner_days} />
           <AddDetails title="Advanced">
