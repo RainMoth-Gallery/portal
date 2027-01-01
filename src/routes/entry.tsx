@@ -224,7 +224,7 @@ entries.get('/:kind/:id', async (c) => {
       {image ? <img src={image} alt="" style="max-width:100%;max-height:240px;object-fit:contain;align-self:flex-start;border-radius:12px" /> : null}
       <Facts rows={rows} />
       <div class="stack" style="max-width:420px">
-        {(web?.state === 'pending' || leaving) && canPublish(c) ? <form method="post" action={`/committee/entry/event/${e.id}/publish`}><button class="btn btn-primary btn-big btn-block">{leaving ? 'Take off website' : 'Put on website'}</button></form> : null}
+        {(web?.state === 'pending' || leaving) && canPublish(c) ? <form method="post" action={`/committee/entry/event/${e.id}/publish`}><button class="btn btn-primary btn-big btn-block" data-confirm={leaving ? `Take ${e.title} off the website?` : `Put ${e.title} on the website?`} data-confirm-text={leaving ? 'Visitors will no longer see it.' : 'Anyone can see it.'} data-confirm-yes={leaving ? 'Yes, take it off' : 'Yes, put it on'}>{leaving ? 'Take off website' : 'Put on website'}</button></form> : null}
         {w ? <a class="btn btn-big" href={bookingsPath(w.id)}>Bookings</a> : null}
         {x && canEditCalendar(c) && !leaving ? <a class="btn btn-big" href={`/committee/roster/shift?date=${x.date}&slot=x${x.id}`}>People on the shift</a> : null}
         {canChange(c, e) && !leaving ? (

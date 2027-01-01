@@ -214,15 +214,15 @@ members.get('/:id{[0-9]+}', async (c) => {
               <h3>Record a payment</h3>
               <p class="small muted">For bank transfers (reference {m.member_no}). Desk payments by cash or card are recorded automatically from Sales.</p>
               <div class="grid3">
-                <MoneyInput name="amount" label="Amount received" value={(q.amount / 100).toFixed(2)} required />
-                <label class="field">How<select name="method"><option value="bank">Bank transfer</option><option value="cash">Cash (given to treasurer)</option><option value="waived">Waived by committee</option></select></label>
+                <MoneyInput name="amount" label="Amount received" value={(q.amount / 100).toFixed(2)} required say="$" />
+                <label class="field">How<select name="method" data-say=""><option value="bank">Bank transfer</option><option value="cash">Cash (given to treasurer)</option><option value="waived">Waived by committee</option></select></label>
                 <label class="field">Date received<input type="date" name="paid_on" value={now} required /></label>
               </div>
               <div class="grid2">
                 <label class="field">Bank reference (optional)<input name="reference" /></label>
                 <label class="field">Covers until<input type="date" name="cover_to" value={q.to} /><span class="hint">Normally the end of the membership year.</span></label>
               </div>
-              <div><button class="btn btn-primary">Record payment</button></div>
+              <div><button class="btn btn-primary" data-confirm={`Record this payment from ${m.name}?`} data-confirm-text="Their membership is marked as paid." data-confirm-yes="Yes, record it">Record payment</button></div>
             </form>
           ) : null}
         </section>

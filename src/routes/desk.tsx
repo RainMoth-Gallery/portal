@@ -213,7 +213,10 @@ desk.post('/report', async (c) => {
 });
 
 // ---------- Petty cash ----------
-desk.get('/petty-cash', async (c) => {
+type PettyTyped = { what?: string; amount?: string; shop?: string; receiptKey?: string | null };
+
+/** The petty cash form. After a mistake it comes back with everything still filled in, photo included. */
+async function pettyPage(c: C, typed: PettyTyped, error: string | null) {
   const s = c.get('settings');
   const balance = await tinBalance(c.env.DB);
   return render(c, 'Petty cash', (
@@ -221,39 +224,54 @@ desk.get('/petty-cash', async (c) => {
       <form method="post" enctype="multipart/form-data" class="tablet-body">
         <main class="tablet-main">
           <h1>Taking cash out of the tin to buy something</h1>
-          <Choices name="what" options={['Milk, tea, coffee', 'Cleaning', 'Stationery', 'Other']} cols={4} required />
-          <div class="grid2"><MoneyInput name="amount" label="How much did you take?" required /><label class="field">Where from?<input name="shop" placeholder="e.g. Foodland" /></label></div>
-          <PhotoInput name="receipt" label="Photo of the receipt" required />
+          <Choices name="what" options={['Milk, tea, coffee', 'Cleaning', 'Stationery', 'Other']} cols={4} selected={typed.what} required />
+          <div class="grid2"><MoneyInput name="amount" label="How much did you take?" value={typed.amount} required /><label class="field">Where from?<input name="shop" value={typed.shop ?? ''} placeholder="e.g. Foodland" /></label></div>
+          {typed.receiptKey ? <input type="hidden" name="receipt_key" value={typed.receiptKey} /> : null}
+          <PhotoInput name="receipt" label="Photo of the receipt" required kept={!!typed.receiptKey} />
           <PhotoScript />
           <p class="muted">Put the paper receipt and any change in the tin too.</p>
         </main>
         <aside class="tablet-aside">
           <div><span class="muted">Cash in tin now</span><div class="big-number">{money(balance)}</div></div>
           <p class="small">Over {money(s.money.petty_cash_limit_cents)}? Ask the treasurer first.</p>
-          <Flash msg={msg(c)} kind="warn" />
+          <Flash msg={error} kind="warn" />
           <div class="grow" />
           <button class="btn btn-primary btn-big">Record it</button>
         </aside>
       </form>
     </TabletShell>
-  ));
-});
+  ), error ? 400 : 200);
+}
+
+desk.get('/petty-cash', (c) => pettyPage(c, {}, msg(c)));
 
 desk.post('/petty-cash', async (c) => {
   const s = c.get('settings');
   const body = await c.req.parseBody();
-  const amount = toCents(body.amount);
-  if (!amount || amount <= 0) return c.redirect(withMsg('/desk/petty-cash', 'Please enter the amount.'));
-  if (amount > s.money.petty_cash_limit_cents) return c.redirect(withMsg('/desk/petty-cash', `That is over the ${money(s.money.petty_cash_limit_cents)} limit. Please ask the treasurer first.`));
-  let receiptKey: string | null = null;
+  const text = (k: string) => (typeof body[k] === 'string' ? (body[k] as string).trim() : '');
+  // A photo kept from an earlier try, when something else needed fixing.
+  const kept = text('receipt_key');
+  let receiptKey: string | null = /^receipts\/[\w-]+$/.test(kept) && (await c.env.UPLOADS?.head(kept)) ? kept : null;
+  let hasPhoto = !!receiptKey;
+  let photoError: string | null = null;
+  // The photo is saved first, so a mistake elsewhere doesn't lose it.
   const file = body.receipt;
-  if (!(file instanceof File) || !file.size) return c.redirect(withMsg('/desk/petty-cash', 'Please add a photo of the receipt.'));
-  const type = safeUploadType(file.type, 'image_or_pdf');
-  if (!type || file.size > 8 * 1024 * 1024) return c.redirect(withMsg('/desk/petty-cash', 'The receipt must be a photo (or PDF) under 8 MB.'));
-  if (c.env.UPLOADS) {
-    receiptKey = `receipts/${today(s.gallery.timezone)}-${crypto.randomUUID()}`;
-    await c.env.UPLOADS.put(receiptKey, file.stream(), { httpMetadata: { contentType: type } });
+  if (file instanceof File && file.size) {
+    const type = safeUploadType(file.type, 'image_or_pdf');
+    if (!type || file.size > 8 * 1024 * 1024) photoError = 'The receipt must be a photo (or PDF) under 8 MB.';
+    else {
+      hasPhoto = true;
+      if (c.env.UPLOADS) {
+        receiptKey = `receipts/${today(s.gallery.timezone)}-${crypto.randomUUID()}`;
+        await c.env.UPLOADS.put(receiptKey, file.stream(), { httpMetadata: { contentType: type } });
+      }
+    }
   }
+  const amount = toCents(body.amount);
+  const error = !amount || amount <= 0 ? 'Please enter the amount.'
+    : amount > s.money.petty_cash_limit_cents ? `That is over the ${money(s.money.petty_cash_limit_cents)} limit. Please ask the treasurer first.`
+    : photoError ?? (hasPhoto ? null : 'Please add a photo of the receipt.');
+  if (error || !amount) return pettyPage(c, { what: text('what'), amount: text('amount'), shop: text('shop'), receiptKey }, error);
   await addCash(c.env.DB, { kind: 'petty', amount: -amount, note: `${body.what ?? ''} ${body.shop ? 'from ' + body.shop : ''}`.trim(), receiptKey, personId: c.get('deskPerson')?.id, deviceId: c.get('device')!.id });
   return render(c, 'Recorded', <TabletShell title="Petty cash" right={onShift(c)}><Done title="Recorded" text="The cash tin total has gone down, so your end-of-shift count will still match."><a class="btn btn-primary btn-big" href="/desk">Back to desk home</a></Done></TabletShell>);
 });
@@ -517,7 +535,7 @@ desk.get('/fix-sale', async (c) => {
   const date = c.req.query('date') ?? today(s.gallery.timezone);
   const sales = (await db.prepare(`SELECT s.id, s.at, s.total_cents, s.method, s.status, GROUP_CONCAT(l.description, ', ') AS items FROM sales s LEFT JOIN sale_lines l ON l.sale_id = s.id
      WHERE s.date = ? GROUP BY s.id ORDER BY s.at DESC`).bind(date).all<any>()).results ?? [];
-  const sel = Number(c.req.query('id') ?? sales[0]?.id ?? 0);
+  const sel = Number(c.req.query('id') ?? 0); // nothing chosen in advance
   return render(c, 'Fix a sale', (
     <TabletShell title="Fix a sale" right={<>🔒︎ {c.get('pinPerson')?.name}</>}>
       <form id="datef" method="get" action="/desk/fix-sale" hidden />
@@ -528,7 +546,7 @@ desk.get('/fix-sale', async (c) => {
           <Flash msg={msg(c)} />
           {sales.length === 0 ? <p class="muted">No sales on this day.</p> : null}
           {sales.map((x: any) => (
-            <label class="choice"><input type="radio" name="sale" value={x.id} checked={x.id === sel} disabled={x.status !== 'ok'} />
+            <label class="choice"><input type="radio" name="sale" value={x.id} checked={x.id === sel} disabled={x.status !== 'ok'} required data-say={`${money(x.total_cents)} sale: ${x.items || 'No items'}`} />
               <span style="justify-content:space-between;gap:16px;text-align:left;padding:10px 16px"><small style="min-width:120px">{prettyStamp(x.at, s.gallery.timezone)}</small><span class="grow" style="display:block">{x.items || 'No items'}</span><small>{x.method}{x.status !== 'ok' ? ` · ${x.status}` : ''}</small><b>{money(x.total_cents)}</b></span>
             </label>
           ))}
@@ -536,13 +554,13 @@ desk.get('/fix-sale', async (c) => {
         <aside class="tablet-aside">
           <h2 style="font-weight:600">What went wrong?</h2>
           <div class="choices">
-            <label class="choice"><input type="radio" name="fix" value="voided" checked /><span>Cancel the whole sale (mistake)</span></label>
-            <label class="choice"><input type="radio" name="fix" value="refunded" /><span>Customer returned it: refund</span></label>
+            <label class="choice"><input type="radio" name="fix" value="voided" required data-say="The whole sale is cancelled." /><span>Cancel the whole sale (mistake)</span></label>
+            <label class="choice"><input type="radio" name="fix" value="refunded" required data-say="The sale is recorded as refunded." /><span>Customer returned it: refund</span></label>
           </div>
           <label class="field">Reason (required)<textarea name="reason" required /></label>
           <p class="small">Cash sales: give the money back from the tin. Card sales: refund on the EFTPOS machine first.</p>
           <div class="grow" />
-          <button class="btn btn-primary btn-big">Fix this sale</button>
+          <button class="btn btn-primary btn-big" data-confirm="Fix this sale?" data-confirm-text="Stock and the cash tin are adjusted." data-confirm-yes="Yes, fix it">Fix this sale</button>
         </aside>
       </form>
     </TabletShell>
