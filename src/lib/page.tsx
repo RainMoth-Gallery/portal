@@ -10,6 +10,7 @@ const COMMITTEE = 'Committee members, on any device once signed in';
 
 /** Who can see each area. Shown as a note in demo mode only. */
 const ACCESS: [RegExp, AccessInfo][] = [
+  [/^\/workshops/, { who: 'Anyone: this is the public workshop sign-up', detail: 'rainmoth.org links to it from “Book a place”.' }],
   [/^\/join/, { who: 'Anyone: this is the public join page', detail: 'rainmoth.org can link to it. Applications go to the committee.' }],
   [/^\/sign-in/, { who: 'Anyone whose email is on the volunteer list', detail: 'Everyone else is told to ask at the gallery.' }],
   [/^\/desk\/contacts/, { who: 'Anyone at the front desk tablet', detail: 'Members’ phone and email only if Settings › Privacy allows.' }],

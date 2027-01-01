@@ -14,6 +14,7 @@ import { randomToken } from '../lib/crypto';
 import { readFile } from '../lib/github';
 import { EVENTS_DIR, EVENT_TYPES, cleanJpeg, readEvent } from '../lib/website';
 import { LIST, calendarUrl } from './roster_shift';
+import { toCsv } from './committee';
 import { canApprove as canPublish, canUse as canUseWebsite, MAX_PHOTO, PhotoShrink } from './website';
 
 type C = Context<AppEnv>;
@@ -102,11 +103,13 @@ entries.get('/workshop/:id/bookings', async (c) => {
         <b>{w.bookings.length}{w.places ? ` of ${w.places}` : ''} booked · {here} here</b>
       </div>
       {edit && !w.cancelled_at ? <a class="btn btn-primary btn-big" href={`${bookingsPath(w.id)}/new`}>Add a booking</a> : null}
+      {w.bookings.length ? <a class="btn" href={`${bookingsPath(w.id)}.csv`}>Download the list</a> : null}
+      {!w.cancelled_at ? <a class="btn" href={`/workshops/${w.id}`}>Open the sign-up page</a> : null}
       <div class="stack">
         {w.bookings.map((b) => (
           <div class="card stack" style="gap:8px">
             <b>{b.name}{b.guardian ? ` (with ${b.guardian})` : ''}</b>
-            <span>{b.paid ? 'Paid' : 'Not paid'}{b.photo_consent ? ' · photo consent' : ''}</span>
+            <span>{b.paid ? 'Paid' : 'Not paid'}{b.signup ? ' · booked online' : ''}{b.photo_consent ? ' · photo consent' : ''}</span>
             {edit && !w.cancelled_at ? <form method="post" action={`/committee/entry/booking/${b.id}/here`} class="stack"><button class={`btn ${b.attended ? 'btn-olive' : ''}`} aria-pressed={b.attended ? 'true' : 'false'}>{b.attended ? 'Here ✓' : 'Mark here'}</button></form> : null}
             {b.phone ? <a class="btn" href={`tel:${b.phone.replace(/[^+\d]/g, '')}`}>Ring {b.phone}</a> : null}
             {b.email ? <a class="btn" href={`mailto:${b.email}`}>Send an email</a> : null}
@@ -116,6 +119,14 @@ entries.get('/workshop/:id/bookings', async (c) => {
       </div>
     </Shell>
   ));
+});
+
+entries.get('/workshop/:id/bookings.csv', async (c) => {
+  const w = await loadWorkshop(c.env.DB, Number(c.req.param('id')));
+  if (!w) return gone(c);
+  const yes = (v: number | string | null) => (v ? 'yes' : 'no');
+  const rows = w.bookings.map((b) => ({ Name: b.name, 'Parent or guardian': b.guardian, Phone: b.phone, Email: b.email, Paid: yes(b.paid), Here: yes(b.attended), 'Photos OK': yes(b.photo_consent), 'Booked online': yes(b.signup) }));
+  return c.body(toCsv(rows), 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="rainmoth-workshop-${w.date}.csv"` });
 });
 
 entries.get('/workshop/:id/bookings/new', requirePerm('committee.edit'), async (c) => {
