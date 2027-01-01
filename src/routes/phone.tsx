@@ -14,7 +14,7 @@ import { volunteerBlocked, personStatus, quote, STATUS_LABEL, GOOD_STANDING, how
 import { createMember } from './members';
 import { money } from '../lib/money';
 import { sendTemplate as sendTpl } from '../lib/email';
-import { mustReadCount, MessageList, postMessage, editMessage, deleteMessage, markDone, guidesFor, ackGuide, guideBody } from './shared';
+import { mustReadCount, MessageList, postMessage, editMessage, deleteMessage, markDone, guidesFor, ackGuide, guideBody, ownInductionStepsLeft } from './shared';
 import { ContactsList } from './contacts';
 
 export const phone = new Hono<AppEnv>();
@@ -588,8 +588,11 @@ phone.get('/guides/:id', async (c) => {
 });
 
 phone.post('/guides/:id/read', async (c) => {
-  await ackGuide(c.env.DB, Number(c.req.param('id')), c.get('person')!.id);
-  return c.redirect('/guides');
+  const p = c.get('person')!;
+  await ackGuide(c.env.DB, Number(c.req.param('id')), p.id);
+  // More to read: back to the list. Last one done: new volunteers go back to Getting started, everyone else home.
+  if ((await mustReadCount(c.env.DB, p.id)) > 0) return c.redirect('/guides');
+  return c.redirect(withMsg(p.inducted ? '/' : '/getting-started', 'All must-reads done. Thanks.'));
 });
 
 // ---------- Induction ----------
@@ -599,6 +602,7 @@ phone.get('/getting-started', async (c) => {
   const done = new Set(((await c.env.DB.prepare('SELECT step FROM induction_steps WHERE person_id = ?').bind(p.id).all<{ step: string }>()).results ?? []).map((r) => r.step));
   const steps = s.induction.steps;
   const n = steps.filter((x) => done.has(x.id)).length;
+  const ownLeft = await ownInductionStepsLeft(c.env.DB, steps, p.id);
   return render(c, 'Getting started', (
     <PhoneShell label="Getting started" back="/" footer={p.inducted ? 'You are signed off for solo shifts.' : 'You can pick up shifts alongside an experienced volunteer now. Solo shifts open once the committee signs you off.'}>
       <h1>Welcome to Rain Moth, {p.name.split(' ')[0]}</h1>
@@ -619,7 +623,8 @@ phone.get('/getting-started', async (c) => {
           <button class="btn btn-primary">Save my details</button>
         </form>
       ) : null}
-      {!done.has('guides') ? <a class="btn" href="/guides">Read the guides</a> : null}
+      {!done.has('guides') ? <a class={`btn${done.has('details') ? ' btn-primary' : ''}`} href="/guides">Read the guides</a> : null}
+      <a class={`btn${ownLeft ? '' : ' btn-primary'}`} href="/">Go to home</a>
     </PhoneShell>
   ));
 });
